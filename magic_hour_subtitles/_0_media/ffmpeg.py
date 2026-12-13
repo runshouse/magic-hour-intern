@@ -8,9 +8,11 @@ running arbitrary FFmpeg commands.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import lru_cache
@@ -240,10 +242,21 @@ def lacks_audio_stream(media_path: str | Path) -> bool:
     return "Video" in streams and "Audio" not in streams
 
 
+# Windows caps a whole command line at 32,767 characters, Linux one argument at
+# 131,072; a longer filter graph (many timed filters) is read from a file.
+MAX_INLINE_FILTER_GRAPH = 8000
+
+
 def run_ffmpeg(*args: str) -> subprocess.CompletedProcess:
     """Run an arbitrary FFmpeg command, raising on failure."""
     exe = get_ffmpeg_exe()
-    return _run(exe, *args)
+    graph = args.index("-filter_complex") + 1 if "-filter_complex" in args else None
+    if graph is None or len(args[graph]) <= MAX_INLINE_FILTER_GRAPH:
+        return _run(exe, *args)
+    with tempfile.TemporaryDirectory(prefix="filter_graph_", dir=os.environ.get("MAGIC_HOUR_TMP_DIR")) as folder:
+        script = Path(folder) / "graph.txt"
+        script.write_text(args[graph], encoding="utf-8")
+        return _run(exe, *args[:graph - 1], "-filter_complex_script", str(script), *args[graph + 1:])
 
 
 # ------------------------------------------------------------------

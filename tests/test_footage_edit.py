@@ -26,9 +26,11 @@ def test_no_cuts_no_edit():
 
 def test_whip_filters_peak_on_the_cut_frame():
     text = footage_edit.whip_filters({"whips": ((2., .1, .1, 20.),)}, 1000, 30.)
-    radii = [float(part.split("radius=")[1].split(":")[0]) for part in text.split(",dblur")]
-    assert len(radii) == 7 and max(radii) == radii[3] == 100.
-    assert "between(t,1.983333" in text and footage_edit.whip_filters(None, 1000, 30.) == ""
+    parts = {float(part.split("radius=")[1].split(":")[0]): part for part in text.split(",dblur")}
+    assert len(parts) == 4 and max(parts) == 100.  # one filter per strength: the cut frame, then 3 each side
+    assert parts[100.].count("between") == 1 and "between(t,1.983333" in parts[100.]
+    assert all(part.count("between") == 2 for radius, part in parts.items() if radius < 100.)
+    assert footage_edit.whip_filters(None, 1000, 30.) == ""
 
 
 def test_flash_filters_peak_on_the_cut_and_fade_out():
@@ -36,6 +38,22 @@ def test_flash_filters_peak_on_the_cut_and_fade_out():
     amounts = [float(f.split("*")[1].split("'")[0]) for f in filters]
     assert amounts[0] == .5 and amounts == sorted(amounts, reverse=True) and len(filters) == 6
     assert "between(t,1.983333" in filters[0] and footage_edit.flash_filters(None, 30.) == []
+
+
+def test_filters_do_not_multiply_with_the_cuts(tmp_path):
+    """One filter per cut frame overflowed the Windows command line at about
+    45 cuts and held a frame buffer each; a long graph goes through a file."""
+    from magic_hour_subtitles._0_media.ffmpeg import MAX_INLINE_FILTER_GRAPH, get_video_info, run_ffmpeg
+    edit = {"whips": tuple((i + .25, .17, .12, 20.) for i in range(300)),
+            "flashes": tuple((i + .75, .2, .5) for i in range(300))}
+    flashes, whips = footage_edit.flash_filters(edit, 30.), footage_edit.whip_filters(edit, 1080, 30.)
+    assert len(flashes) <= 8 and whips.count("dblur") <= 8
+    graph = "[0:v]" + ",".join([*flashes, whips]) + "[v]"
+    assert len(graph) > 32767 > MAX_INLINE_FILTER_GRAPH
+    output = tmp_path / "many.mp4"
+    run_ffmpeg("-y", "-f", "lavfi", "-i", "testsrc=size=64x96:rate=30:duration=1", "-filter_complex", graph,
+               "-map", "[v]", "-pix_fmt", "yuv420p", str(output))
+    assert abs(get_video_info(output).duration - 1.) < .05
 
 
 def test_edited_frames_keep_their_size_and_clock(tmp_path):
