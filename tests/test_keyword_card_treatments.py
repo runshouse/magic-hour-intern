@@ -1358,6 +1358,36 @@ class FootageTintTests(unittest.TestCase):
         self.assertLessEqual(np.abs(out[0, 0, :3] - full * 116 / 231).max(), 2)  # half the tinted colour
         self.assertEqual(out[0, 0, 3], 128)
 
+    # Exact output pinned, so speed work on the tint cannot shift a single
+    # pixel: Blaze red and a white word with anti-aliased edges, at the frame's
+    # edge and away from it, over noisy footage (and footage of another size).
+    PINNED_TINT_HASHES = [
+        "a2264ce65654214e4775e5af2c2f79a1e337dbdcd350f64d0a97b5cd9f344f0d",
+        "9c26e5e781dae7f3a18a3b82cced8b61278f93302824fd7ceba29ac225a8fbc0",
+        "d472a8e022f81a6a8b2e0666ada222314351209db818c99f563fce9b7b7b87e1",
+        "55873fecc61a79e87ca550c7072e38ccdd7ecb600ace286fe4717952a97c42b0",
+    ]  # from the code before the speed work
+
+    @staticmethod
+    def pinned_tint_case(case):
+        import cv2
+        rng = np.random.default_rng(case)
+        caption = np.zeros((120, 200, 4), np.uint8)
+        origin = [(20, 70), (-9, 20), (150, 125), (60, 60)][case]
+        if case != 3:
+            cv2.putText(caption, "BLAZE", origin, cv2.FONT_HERSHEY_DUPLEX, 1.4, (0xE7, 0x00, 0x01, 255), 3, cv2.LINE_AA)
+            cv2.putText(caption, "we're", (origin[0], origin[1] - 35), cv2.FONT_HERSHEY_DUPLEX, .7,
+                        (255, 255, 255, 255), 1, cv2.LINE_AA)
+        size = (120, 200) if case != 2 else (240, 400)
+        return caption, rng.integers(0, 256, (*size, 3), dtype=np.uint8)
+
+    def test_tint_output_is_pinned(self):
+        import hashlib
+        for case, expected in enumerate(self.PINNED_TINT_HASHES):
+            with self.subTest(case=case):
+                out = self._screen(*self.pinned_tint_case(case))
+                self.assertEqual(hashlib.sha256(out.tobytes()).hexdigest(), expected)
+
 class BlazeGlowTests(unittest.TestCase):
     video = SimpleNamespace(width=720, height=1280, fps=30.)
 

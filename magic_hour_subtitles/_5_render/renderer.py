@@ -37,11 +37,11 @@ def apply_word_transform(layer: np.ndarray, transform) -> np.ndarray:
     import cv2
     from math import ceil, cos, radians, sin, tan
     alpha = layer[..., 3]
-    ys, xs = np.nonzero(alpha)
+    ys, xs = np.flatnonzero(alpha.any(axis=1)), np.flatnonzero(alpha.any(axis=0))
     if not len(xs):
         return layer
     height, width = alpha.shape
-    x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+    x0, x1, y0, y1 = xs[0], xs[-1] + 1, ys[0], ys[-1] + 1
     centre = ((x0 + x1) / 2, (y0 + y1) / 2)
     half = max(x1 - x0, y1 - y0) / 2
     # Room for the scaled, rotated ink and the blurs around it.

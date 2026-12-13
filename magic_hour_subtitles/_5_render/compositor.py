@@ -202,7 +202,7 @@ def compose(
                 headline_paths[i], front_paths[i] = tmp / f"head_{i:05d}.png", tmp / f"front_{i:05d}.png"
                 head.save(headline_paths[i], "PNG")
                 front.save(front_paths[i], "PNG")
-                Image.alpha_composite(head, front).save(png_path, "PNG")
+                Image.alpha_composite(head, front).save(png_path, "PNG", compress_level=1)
                 if blend_glyphs:
                     # Card words draw normally; the difference layer has nothing here.
                     glyph_path = tmp / f"glyph_{i:05d}.png"
@@ -215,7 +215,7 @@ def compose(
                 else:
                     from PIL import Image
                     support, glyphs = renderer.render(state), Image.new("RGBA", (video_info.width, video_info.height))
-                support.save(png_path, "PNG")
+                support.save(png_path, "PNG", compress_level=1)
                 glyphs.save(glyph_path, "PNG")
                 glyph_paths.append(glyph_path)
             else:
@@ -750,7 +750,7 @@ def _write_frames(masks, fps, onsets, states, raster_paths, headline_blocks, hea
                 current = _tint_by_footage(current, frame_bgr, keys)
             if lifts:
                 current = _lift_by_footage(current, frame_bgr, lifts)
-        current.save(folder / f"caption_{frame:06d}.png","PNG")
+        current.save(folder / f"caption_{frame:06d}.png", "PNG", compress_level=1)
 
 
 class _SourceFrames:
@@ -792,6 +792,13 @@ def _tint_by_footage(image, frame_bgr, keys):
     height, width = rgba.shape[:2]
     if frame_bgr.shape[:2] != (height, width):
         frame_bgr = cv2.resize(frame_bgr, (width, height), interpolation=cv2.INTER_AREA)
+    # Only pixels with ink can be tinted: work on their bounding box.
+    rows, cols = np.flatnonzero(rgba[..., 3].any(axis=1)), np.flatnonzero(rgba[..., 3].any(axis=0))
+    if not len(rows):
+        return image
+    whole = rgba
+    rgba = whole[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
+    frame_bgr = frame_bgr[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
     luma = frame_bgr[..., ::-1].astype(np.float32) @ np.array([.2126, .7152, .0722], np.float32)
     rgb = rgba[..., :3].astype(np.float32)
     for _, _, text, knots in keys:
@@ -804,7 +811,7 @@ def _tint_by_footage(image, frame_bgr, keys):
         at = [knot[0] for knot in knots]
         tinted = np.stack([np.interp(luma[keyed], at, [knot[1][c] for knot in knots]) for c in range(3)], axis=1)
         rgba[keyed, :3] = np.round(shade[keyed, None] * tinted).astype(np.uint8)
-    return Image.fromarray(rgba, "RGBA")
+    return Image.fromarray(whole, "RGBA")
 
 
 def _lift_by_footage(image, frame_bgr, keys):
