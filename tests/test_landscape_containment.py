@@ -219,3 +219,44 @@ def test_deferred_width_fit_centres_an_over_wide_caption_for_the_card_stage():
     video, engine, plan, placement = _too_wide(deferred=True)
     left, _, right, _ = engine.measure_final_visual_bbox(plan, placement, contain=True)
     assert abs((left + right) / 2 - video.width / 2) <= 1
+
+
+def test_the_quality_gate_accepts_numbers_in_digits_and_words_hidden_by_design():
+    from types import SimpleNamespace
+    from magic_hour_subtitles._4_layout.layout import check_final_captions
+    video, style, states, _ = _gate_case("I sold two homes")
+    digits = [replace(s, rendered_words=[replace(w, text="2" if w.text == "two" else w.text) for w in s.rendered_words
+                                         if w.text != "homes"]) for s in states]
+    caption = SimpleNamespace(start=0., end=2., words=("I", "sold", "two", "homes"), word_starts=(0., .1, .2, .3))
+    assert check_final_captions(digits, [caption], video, style)["unshown_words"] == [(.3, "homes")]
+    block = dict(start=.25, end=1., hides_talk=True)
+    assert check_final_captions(digits, [caption], video, style, (block,))["unshown_words"] == []
+    assert check_final_captions(digits, [caption], video, style, (dict(block, hides_talk=False),))["unshown_words"]
+
+
+def test_a_caption_over_only_by_its_shadow_margin_is_fitted_not_refused():
+    """Lines are wrapped by their letters; on square video the shadow's margin
+    then put a full line 1 px over, and the whole render was refused."""
+    from magic_hour_subtitles._4_layout.layout import approve_execution_geometry
+    from magic_hour_subtitles._4_layout.text_measurement import measure_rendered_state_bounds
+    video = VideoInfo(1080, 1080, 30, 4)
+    plan = make_plan("A wide line")
+    wide = make_engine(video, 64, LayoutConstraints(1080, 1080, Rect(0, 0, 1080, 1080)))
+    width, height = wide.measure_dynamic_caption(plan)
+    placement = Placement("middle", (1080 - width) // 2, 500, width, height)
+    box = wide.measure_final_visual_bbox(plan, placement)
+    ink = box[2] - box[0]
+    for over, refused in ((1, False), (300, True)):
+        area = Rect((1080 - ink + over) / 2, 0, ink - over, 1080)
+        engine = make_engine(video, 64, LayoutConstraints(1080, 1080, area))
+        positioned = wide._position_dynamic_caption(plan, placement)
+        if refused:
+            with pytest.raises(ValueError, match="envelope exceeds"):
+                engine._contain_dynamic_caption(plan, positioned)
+            continue
+        words = [word for _, word in engine._contain_dynamic_caption(plan, positioned)]
+        states = [replace(wide.build_dynamic_states([plan], [PlacementPlan(plan, placement)])[-1], rendered_words=words)]
+        approved, records = approve_execution_geometry(states, [plan], video, wide.style,
+                                                       replace(wide.layout, margin_x=round(area.x) + 1, margin_y=0))
+        final = measure_rendered_state_bounds(wide.style, approved[0])
+        assert records[0]["scale"] > .95 and final[0] >= area.x - 1 and final[2] <= area.x + area.width + 1

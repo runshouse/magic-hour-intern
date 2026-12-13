@@ -2283,7 +2283,8 @@ def _check_final_captions(run: _PipelineRun) -> None:
         return
     from magic_hour_subtitles._4_layout.layout import check_final_captions
     run.final_checks = check_final_captions(plan.approved_states, plan.captions,
-                                            plan.execution_video_info, plan.execution_style)
+                                            plan.execution_video_info, plan.execution_style,
+                                            plan.execution_compositor.get("headline_blocks"))
     if any(run.final_checks.values()):
         _log.warning("Quality gate: captions outside the frame at %s; spoken words never shown: %s; "
                      "words the font cannot draw: %s",

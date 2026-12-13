@@ -1237,6 +1237,28 @@ class BlazeMotionTests(unittest.TestCase):
         self.assertGreater(cards._hidden_share(person, head.card, self.video), .35)
         self.assertFalse(behind)
 
+    def test_a_wide_picture_slides_a_hidden_head_word_beside_the_head(self):
+        """"WORKED" on a landscape close-up was drawn across the speaker's forehead."""
+        wide = SimpleNamespace(width=1280, height=720)
+        person = np.zeros((72, 128))
+        person[int(.05 * 72):, 45:72] = 1.  # head near the top of the frame, left of centre
+        g = cards.CardGeometry(font_px=100, words=(("x", 640),), baseline=200, card=(400, 120, 880, 200))
+
+        def head_word(lead, who=person):
+            page = [(cards.CardChoice(0, "KIDS", 0., 1., (.4,), lead), g, True)]
+            return cards._poster_cards(page, wide, [(0., .05)], [(0., .55)], cards.BLAZE, [(0., who)])[0]
+
+        _, head, behind = head_word((("So", 0.), ("to", .1)))
+        self.assertTrue(behind)
+        self.assertLessEqual(cards._hidden_share(person, head.card, wide), .1)
+        self.assertGreater(head.card[0], 640)  # the side nearer its usual place
+        self.assertLess(head.card[2], 1280)
+        self.assertTrue(all(slot > 640 for _, slot, _ in head.lead_slots))  # its small words go with it
+        everywhere = np.ones((72, 128))  # no room on either side: in front, centred, as before
+        _, head, behind = head_word((), everywhere)
+        self.assertFalse(behind)
+        self.assertAlmostEqual((head.card[0] + head.card[2]) / 2, 640, delta=2)
+
     def test_the_person_map_is_the_share_of_samples_while_the_head_word_shows(self):
         samples = cards.person_samples([
             SimpleNamespace(timestamp=1., scene_cut=False, person_map=np.zeros((2, 2), np.uint8)),

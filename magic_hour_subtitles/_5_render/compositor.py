@@ -384,7 +384,10 @@ def _compose_final(
         and bool(frame_analyses)
         and (any(decision.enabled for decision in occlusion_decisions) or bool(headline_blocks))
     )
-    if use_foreground:
+    # Text coloured by the footage under it is written frame by frame too, even
+    # when nothing in the video stands behind the person.
+    recoloured = any(block.get("footage_tint") or block.get("footage_lift") for block in headline_blocks or ())
+    if use_foreground or recoloured:
         try:
             if headline_blocks:
                 _compose_headline_alpha(source_video, output_path, temp_dir, video_info,
@@ -647,7 +650,8 @@ def _compose_headline_alpha(source_video, output_path, temp_dir, video_info,
     # An exact render clock (a rational) is sampled as a float and handed to FFmpeg as n/d.
     clock = render_fps or min(30., max(1.,video_info.fps))
     fps = float(clock)
-    if dense_person_matte:
+    intervals = (_behind_intervals(headline_blocks) if headline_blocks else [(r[0],r[1]) for r in regions])
+    if dense_person_matte and intervals:
         # Segmented at full resolution on every output frame with text behind
         # the speaker (sealed plan setting); tracking re-seeds after a gap.
         # A restyle of the same video reuses the cached matte (person_matte_provider).
@@ -660,7 +664,6 @@ def _compose_headline_alpha(source_video, output_path, temp_dir, video_info,
         provider = TemporalMaskProvider(analyses, output_width=video_info.width,
             output_height=video_info.height, dilate=mask_dilate, blur=mask_blur,
             mask_kind="person", min_confidence=headline_mask_min_confidence if headline_blocks else 0.)
-    intervals = (_behind_intervals(headline_blocks) if headline_blocks else [(r[0],r[1]) for r in regions])
     _, count, masks = iter_dense_masks(provider, decisions, replace(video_info,fps=fps),
         max_fps=fps, active_intervals=intervals, require_continuity=bool(headline_blocks),
         max_dropout_frames=headline_mask_max_dropout_frames,
@@ -778,28 +781,34 @@ class _SourceFrames:
 FOOTAGE_TINT_COLOR_TOLERANCE = 12
 
 
+def _footage_under_ink(image, frame_bgr):
+    """(RGBA pixels of ``image``, the view of them inside the ink's bounding
+    box, the footage luma 0-255 under that view); None without any ink. Only
+    inked pixels can be recoloured, so the colour passes work on the view."""
+    import cv2
+    import numpy as np
+    whole = np.array(image)
+    height, width = whole.shape[:2]
+    rows, cols = np.flatnonzero(whole[..., 3].any(axis=1)), np.flatnonzero(whole[..., 3].any(axis=0))
+    if not len(rows):
+        return None
+    if frame_bgr.shape[:2] != (height, width):
+        frame_bgr = cv2.resize(frame_bgr, (width, height), interpolation=cv2.INTER_AREA)
+    box = np.s_[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
+    luma = frame_bgr[box][..., ::-1].astype(np.float32) @ np.array([.2126, .7152, .0722], np.float32)
+    return whole, whole[box], luma
+
+
 def _tint_by_footage(image, frame_bgr, keys):
     """``image`` with each key's text-coloured pixels recoloured by the luma
     (0-255) of the footage under them, linear between the key's (luma, RGB)
     knots; a pixel's shade (the opacity or shading its raster colour carries)
     and alpha are kept."""
-    import cv2
     import numpy as np
     from PIL import Image
-    if frame_bgr is None:
+    if frame_bgr is None or (inked := _footage_under_ink(image, frame_bgr)) is None:
         return image
-    rgba = np.array(image)
-    height, width = rgba.shape[:2]
-    if frame_bgr.shape[:2] != (height, width):
-        frame_bgr = cv2.resize(frame_bgr, (width, height), interpolation=cv2.INTER_AREA)
-    # Only pixels with ink can be tinted: work on their bounding box.
-    rows, cols = np.flatnonzero(rgba[..., 3].any(axis=1)), np.flatnonzero(rgba[..., 3].any(axis=0))
-    if not len(rows):
-        return image
-    whole = rgba
-    rgba = whole[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
-    frame_bgr = frame_bgr[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
-    luma = frame_bgr[..., ::-1].astype(np.float32) @ np.array([.2126, .7152, .0722], np.float32)
+    whole, rgba, luma = inked
     rgb = rgba[..., :3].astype(np.float32)
     for _, _, text, knots in keys:
         text_rgb = np.array([int(text[i:i + 2], 16) for i in (1, 3, 5)], np.float32)
@@ -824,13 +833,9 @@ def _lift_by_footage(image, frame_bgr, keys):
     import cv2
     import numpy as np
     from PIL import Image
-    if frame_bgr is None:
+    if frame_bgr is None or (inked := _footage_under_ink(image, frame_bgr)) is None:
         return image
-    rgba = np.array(image)
-    height, width = rgba.shape[:2]
-    if frame_bgr.shape[:2] != (height, width):
-        frame_bgr = cv2.resize(frame_bgr, (width, height), interpolation=cv2.INTER_AREA)
-    luma = frame_bgr[..., ::-1].astype(np.float32) @ np.array([.2126, .7152, .0722], np.float32)
+    whole, rgba, luma = inked
     hsv = cv2.cvtColor(np.ascontiguousarray(rgba[..., :3]), cv2.COLOR_RGB2HSV_FULL).astype(np.float32)
     hue, sat = hsv[..., 0] * 360. / 255., hsv[..., 1] / 255.
     rgb = rgba[..., :3].astype(np.float32)
@@ -844,7 +849,7 @@ def _lift_by_footage(image, frame_bgr, keys):
         share = np.interp(luma[keyed], [k[0] for k in knots], [k[1] for k in knots])[:, None]
         rgb[keyed] += (goal - rgb[keyed]) * share
     rgba[..., :3] = np.round(np.clip(rgb, 0, 255)).astype(np.uint8)
-    return Image.fromarray(rgba, "RGBA")
+    return Image.fromarray(whole, "RGBA")
 
 
 # A pixel within this hue (degrees) of a lifted gradient's hues is of it.

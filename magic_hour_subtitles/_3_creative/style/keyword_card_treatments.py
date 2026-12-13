@@ -53,7 +53,8 @@ speaker on every output frame at full resolution.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from math import ceil
+from itertools import accumulate
+from math import ceil, floor
 
 from magic_hour_subtitles._0_media.ffmpeg import exact_frame_rate
 from magic_hour_subtitles._2_speech.chunking_rules import AVOID_END_WORDS
@@ -326,7 +327,8 @@ class PosterLayout:
     x-height for a lower-case word) below the top of the person's head
     (``head_fallback_ratio`` ink top with no person); in a shot with no
     face, or one whose person would cover over ``max_hidden_share`` of its
-    ink box, it goes in front of them. Later
+    ink box, it goes in front of them; a wide picture first slides it beside
+    the head, where it stays behind (``beside_hidden_share``). Later
     groups stack down from the chest place, ``chest_gap_ratio`` under the
     chin (``chest_fallback_ratio`` with no face), each word's ink starting
     ``chest_step_share`` of the one above's ink height down it, so they
@@ -353,6 +355,7 @@ class PosterLayout:
     head_gap_ratio: float  # least gap between the head word's ink and the chest
     lead_overlap_ratio: float
     max_hidden_share: float = 1.
+    beside_hidden_share: float = .1  # about what the reference's head hides of FINALLY
     chest_lead_overlap_ratio: float = 0.
     inline_lead_letters: int = 3
     inline_overlap_em: float = .25
@@ -385,9 +388,8 @@ class SlideMotion:
     ``blur_em`` of its size clearing with ``blur_seconds`` and, for its first
     ``smear_seconds`` only, smeared by the distance it moves each frame (the
     reference's smear shows on two frames; the word is crisp while it
-    finishes sliding). Once in, the lock-up drifts right
-    ``drift_ratio`` of the width a second and grows ``grow_per_second``. It
-    leaves over its last ``exit_seconds``, accelerating right by
+    finishes sliding). Once in, the lock-up stays still (a drift or growth
+    read as a zoom). It leaves over its last ``exit_seconds``, accelerating right by
     ``exit_ratio`` of the width, smeared."""
 
     path_ratio: float
@@ -396,8 +398,6 @@ class SlideMotion:
     blur_em: float
     blur_seconds: float
     smear_seconds: float
-    drift_ratio: float
-    grow_per_second: float
     exit_seconds: float
     exit_ratio: float
 
@@ -464,7 +464,7 @@ class LockupLayout:
     ``opening_head``, the video opens as the reference's does: the first
     sentence's first phrase whose big words have enough letters
     (``_opening_group``) is always picked and goes in the head lane in any
-    shot, comes in whole with its first word, and no talk word shows under
+    shot, builds piece by piece as spoken, and no talk word shows under
     it; with an accent (``CardChoice.accent_fill``) its small words stack on
     two lines ``lead_line_share`` of their size apart, right-aligned against
     the accent in the big size. Chest
@@ -475,14 +475,13 @@ class LockupLayout:
     Size: the big word's x-height is ``xheight_ratio`` of the frame height
     (``landscape_xheight_ratio``), narrower to fit ``max_width_ratio``; small
     words are ``lead_size_share`` of its size, centred over it with their
-    baseline ``lead_overlap_share`` of its x-height below its x-height top.
+    baseline on its x-height top.
     Fills cycle through ``fills`` (gradient stops, ``RenderedWord.fill_gradient``)."""
 
     xheight_ratio: float
     landscape_xheight_ratio: float
     max_width_ratio: float
     lead_size_share: float
-    lead_overlap_share: float
     lead_line_share: float
     chest_baseline_ratio: float
     chest_chin_gap_ratio: float
@@ -826,37 +825,20 @@ OVERDRIVE = BackgroundCardStyle(
 
 # Luxe: a real-estate promo (720x1280, 29.97 fps, Rahul's reference
 # 2026-12-10), measured frame by frame: 14 lock-ups in 35.7 s, every other
-# word one at a time in white italics. Big words in Helvetica Now
-# Display ExtraBold (Rahul's pick; the reference reads Black), small words the
-# same face smaller, talk words Inter Italic.
-# Big fills, measured 2026-12-11 in true BT.709 colour (OpenCV decodes
-# with BT.601 and reads saturated colours darker): the gold is one colour
-# whose green follows the footage behind each pixel (``footage_tint``, as
-# Blaze's red), lemon over dark footage and orange-gold over bright, with no
-# gradient across the word (word by word its green rises and falls with the
-# footage, e.g. the closing "luxury" 193-199 over its brighter left, 240
-# over its dark right); its interior by footage luma: 0-40 (254, 240, 2),
-# 40-70 (254, 230, 2), 70-100 (253, 215, 2), 100-130 (253, 199, 1), 130-160
-# (252, 195, 1), 160-190 (252, 186, 1), over 190 (252, 178, 1). The
-# earlier left-to-right gold-to-lemon gradient was this footage effect.
-# across; magenta (Rahul kept the reference's magenta, not Blaze's red)
-# measured 2026-12-11 over bright footage (luma over 150, where it is solid),
-# medians by fifth across the word, converted to true BT.709 colour (OpenCV
-# decodes with BT.601 and reads saturated colours darker; a clipped green of
-# 0 allows 0-31, taken as 0): #EB00B8, #F20AC0, #F246C4, #F34FCB, #F25FCA
-# (the earlier #E900C8 -> #F672FB was paler and bluer on the right).
-# Remeasured 2026-12-12 (Rahul: "analyze the colored words effect in
-# detail"): each pixel of a coloured word takes its colour from the luma of
-# the footage under it, so the footage's texture and edges show through
-# (the knit in "buyers", hard colour edges along a lamp post in "more").
-# Footage under the letters estimated by inpainting them from their
-# surroundings on every held frame of eight lock-ups (870k gold, 290k
-# magenta pixels), medians in true colour by luma: gold (254, 240, 1) at
-# 0-40, (251, 213, 2) at 60-80, (249, 194, 4) at 100-120, (250, 186, 2) at
-# 140-160, (250, 174, 1) at 180-200; magenta (252, 155, 250) at 0-40,
-# (249, 116, 242) at 60-80, (246, 95, 218) at 100-120, (246, 66, 206) at
-# 140-160, (247, 34, 199) at 180-200. Neither has a gradient across the
-# word; a gold held to one band (render 25) lost the effect.
+# word one at a time in white italics. Big words and the small words over
+# them in Helvetica Now Display ExtraBold (the reference reads Black), slanted
+# big words in its Black Italic, talk words in Inter Medium Italic.
+# Fills: one gold and one magenta, each pixel taking its colour from the luma
+# of the footage under it, so the footage's texture and edges show through
+# (the knit in "buyers", hard colour edges along a lamp post in "more");
+# neither has a gradient across the word. Measured 2026-12-12 in true BT.709
+# colour (OpenCV decodes with BT.601 and reads saturated colours darker), the
+# footage under the letters inpainted from their surroundings on every held
+# frame of eight lock-ups (870k gold, 290k magenta pixels), medians by luma:
+# gold (254, 240, 1) at 0-40, (251, 213, 2) at 60-80, (249, 194, 4) at
+# 100-120, (250, 186, 2) at 140-160, (250, 174, 1) at 180-200; magenta
+# (252, 155, 250) at 0-40, (249, 116, 242) at 60-80, (246, 95, 218) at
+# 100-120, (246, 66, 206) at 140-160, (247, 34, 199) at 180-200.
 # The second lock-up of a stacked pair is white ("every
 # single month", "stronger offers").
 # Big x-heights 55-86 px (4.3-6.7% of the height), widths up to 92% of the
@@ -872,13 +854,11 @@ OVERDRIVE = BackgroundCardStyle(
 # height (buyers 739, exactly 741, miss it 734, video 750 px).
 # Entrance (exactly, photography, story, buyers): from the left, the centre
 # offset per frame 221, 143, 97, 68, 47, 32, 20, 11, 5, 2, 0 px (30.7% of the
-# width), its edges sharpening over about 0.3 s. Hold: a slow drift right
-# (about 0.3 px a frame) and growth (about 3% a second). Exit: the reference
+# width), its edges sharpening over about 0.3 s. Exit: the reference
 # cuts out on a whip transition in about 3 frames; here a 0.1 s smear right.
 # Big words appear about 0.25 s before spoken. Talk words: a letter about 0.45
 # face heights wide, baseline about 0.65 of our face detector's heights below
-# its chin (1.65 measured on the reference's own face boxes; render 1 sat one
-# face height low), soft dark shadow (the preset).
+# its chin (1.65 measured on the reference's own face boxes).
 LUXE_GOLD = ((0., "#FDC701"), (1., "#FDC701"))  # recoloured by the footage (``LUXE.footage_tint``)
 LUXE_MAGENTA = ((0., "#EB00B8"), (1., "#EB00B8"))  # one colour, lifted by the footage (``LUXE.footage_lift``)
 LUXE_WHITE = ((0., "#FFFFFF"), (1., "#FFFFFF"))
@@ -901,9 +881,7 @@ LUXE = BackgroundCardStyle(
         # firms up over about 5 frames: its "story" reads (202, 87, 181),
         # (215, 86, 189), (226, 85, 197) ... (235, 54, 219) as decoded.
         lead_path_share=.5, blur_em=.05, blur_seconds=.07, smear_seconds=.05,
-        # Held still (Rahul 2026-12-11: the drift and growth read as a zoom;
-        # the reference's opener holds its width and place, 1.17-2.47 s).
-        drift_ratio=0., grow_per_second=0., exit_seconds=.1, exit_ratio=.7)),
+        exit_seconds=.1, exit_ratio=.7)),
     # The reference's big words are solid: its magenta keeps green 0 over
     # footage with green 188 and its gold keeps blue 10 over blue 171 (90%
     # opacity would show 19 and 26). Font checked letter by letter on
@@ -913,15 +891,9 @@ LUXE = BackgroundCardStyle(
     # e/s/a rule out Arial; letter spacing -0.04 to -0.06 em by word
     # (photography, home, luxury), -0.05 here.
     text_case="as_spoken", opening_fade=False,
-    # Its magenta follows the footage like Blaze's red, toward a lilac pink
-    # (#FA82F5), not white: fitted by least squares to the reference's true
-    # colour in fifths across its words by the footage luma under them
-    # (2026-12-11, 4-5 fifths a bin, 9 levels RMS): over dark footage (luma
-    # up to 70) it is 0.82 of the way there, near (248, 120, 236) across the
-    # whole word, 0.47 at 110, 0.28 at 150, 0.08 at 210.
-    # Refitted 2026-12-12 on the inpainted footage (above): toward a pale
-    # pink #FD9FFA, the share its green gives (green 159 at luma 0-40, 34 at
-    # 180-200); blue and red then land within 10 of the measured medians.
+    # The magenta moves toward a pale pink #FD9FFA by the share the measured
+    # green gives (159 at luma 0-40, 34 at 180-200); blue and red then land
+    # within 10 of the measured medians above.
     footage_lift=((LUXE_MAGENTA, ((0., 1.), (30., .95), (50., .8), (70., .73), (90., .67), (110., .6),
                                   (130., .48), (150., .41), (170., .34), (190., .22), (230., .12), (255., .08)),
                    "#FD9FFA"),),
@@ -938,7 +910,7 @@ LUXE = BackgroundCardStyle(
                        height_ratio=.03, gap_ratio=0., word_space_em=.3),
     lockup=LockupLayout(
         xheight_ratio=.062, landscape_xheight_ratio=.09, max_width_ratio=.81,
-        lead_size_share=.62, lead_overlap_share=0., lead_line_share=.57,
+        lead_size_share=.62, lead_line_share=.57,
         accent_size_share=1.09, accent_gap_share=-.18,
         chest_baseline_ratio=.585, chest_chin_gap_ratio=.015, head_face_share=.2,
         fills=(LUXE_GOLD, LUXE_MAGENTA), second_fill=LUXE_WHITE,
@@ -1958,26 +1930,30 @@ def _opening_group(sentence, lock: LockupLayout, cuts):
     return None
 
 
-_DIGITS = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
-           "eight": "8", "nine": "9", "ten": "10"}
+SPOKEN_DIGITS = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
+                 "eight": "8", "nine": "9", "ten": "10"}
 
 
 def _numeral_text(text: str) -> str:
     """A spoken number as the reference writes it ("two" -> "2"); any other word as is."""
-    return _DIGITS.get(_bare(text), text.strip())
+    return SPOKEN_DIGITS.get(_bare(text), text.strip())
 
 
-def _opening_accent(opener, lock: LockupLayout, cuts):
+def _opening_accent(opener, lock: LockupLayout, cuts, holds: bool = True):
     """(caption index, word) of the opener's accent, the reference's magenta
     "2" beside "I put these": the opener's number before its big word ("2
     luxury"), else the last content word of its sentence after it that is
     starting in the same shot within ``max_seconds`` of its start ("Tuesday"
-    ... "Baku."); None when there is none."""
+    ... "Baku."); None when there is none. Without ``holds`` (the opener leaves
+    for the next lock-up) a later word would be gone before it is spoken, so
+    only the number counts."""
     from bisect import bisect_right
     _, group, small, sentence = opener
     bigs = group[small:]
     if len(bigs) > 1 and _is_number(bigs[0][1].text):
         return bigs[0]
+    if not holds:
+        return None
     start = group[0][1].start
     shot = bisect_right(cuts, start + 1e-6)
     later = [item for item in sentence[sentence.index(group[-1]) + 1:]
@@ -1989,22 +1965,27 @@ def _opening_accent(opener, lock: LockupLayout, cuts):
 def pick_lockups(plans, states, card: BackgroundCardStyle, analyses) -> list[CardChoice]:
     """Luxe's lock-ups (``LockupLayout``): picked phrases, each a card of small
     words over one big word, spanning the caption blocks of its words."""
-    from bisect import bisect_right
+    from bisect import bisect_left, bisect_right
     lock = card.lockup
     starts = [plan.caption.start for plan in plans] + [float("inf")]
     words = []  # (caption index, word)
+    shown = sorted(s.start for s in states if s.rendered_words)
     for ci, plan in enumerate(plans):
-        if any(starts[ci] - 1e-6 <= s.start < starts[ci + 1] and s.rendered_words for s in states):
+        if bisect_left(shown, starts[ci] - 1e-6) < bisect_left(shown, starts[ci + 1]):
             words += [(ci, w) for w in plan.caption.words if w.text.strip()]
     if not words:
         return []
+    words.sort(key=lambda item: item[1].start)
+    word_starts = [w.start for _, w in words]
     median = sorted(w.end - w.start for _, w in words)[len(words) // 2]
     cuts = sorted(a.timestamp for a in analyses if a.scene_cut)
     faces = shot_face_bands(analyses)
 
     def far(time):
         band = _head_top_at(time, faces)
-        return band is None or band[1] - band[0] <= lock.head_lane_max_face_share
+        # With no face there is no head to stand behind: the lock-up would hold
+        # on the talk words' own line, over them.
+        return band is not None and band[1] - band[0] <= lock.head_lane_max_face_share
     # Sentences, then groups within them.
     sentences, sentence = [], []
     for item in words:
@@ -2037,7 +2018,7 @@ def pick_lockups(plans, states, card: BackgroundCardStyle, analyses) -> list[Car
     accent = None  # (caption index, word) of the opener's magenta accent
     if opener is not None:
         chosen.append(opener)
-        accent = _opening_accent(opener, lock, cuts)
+        accent = _opening_accent(opener, lock, cuts, holds=_head_top_at(opener[1][0][1].start, faces) is not None)
     for score, group, small, sentence in sorted(candidates, key=lambda c: (-c[0], c[1][0][1].start)):
         start = group[0][1].start
         if accent is not None and any(w is accent[1] for _, w in group):
@@ -2070,10 +2051,15 @@ def pick_lockups(plans, states, card: BackgroundCardStyle, analyses) -> list[Car
         if head:
             held = talk_after[-1].end if talk_after else last_end
             end = min(held + lock.hold_seconds, next_cut, start + lock.max_seconds)
+            if opening:  # no talk word shows under it, so it leaves before the next sentence's first
+                end = min(end, next((w.start for _, w in words if w.start > sentence[-1][1].start + 1e-6),
+                                    float("inf")))
+                if _head_top_at(start, faces) is None:  # on the chest line: nothing can stack under it
+                    end = min(end, following)
             head_until = end
         else:
-            next_talk = min((w.start for _, w in words if w.start > last_end - 1e-6 and id(w) not in picked
-                             and not (stacked and w.start < head_until)), default=float("inf"))
+            next_talk = next((w.start for _, w in words[bisect_right(word_starts, last_end - 1e-6):]
+                              if id(w) not in picked and not (stacked and w.start < head_until)), float("inf"))
             end = min(last_end + lock.hold_seconds, following, next_cut, next_talk, start + lock.max_seconds)
             if stacked:
                 end = min(max(end, head_until), following, next_cut)
@@ -2145,6 +2131,9 @@ def _without_talk_during(states, start: float, end: float):
     return result
 
 
+SHORTEST_TALK_SECONDS = .08  # two frames at 25-30 fps; one frame reads as a flicker
+
+
 def _hold_talk_words(states, min_seconds: float, lockups=(), max_lag: float = .1):
     """``states`` (in time order) with short talk words held longer (the
     reference keeps a talk word up at least 3-4 frames; a 1-frame "I" read
@@ -2152,7 +2141,9 @@ def _hold_talk_words(states, min_seconds: float, lockups=(), max_lag: float = .1
     the next later, but no word starts more than ``max_lag`` after it is
     spoken or after its own end; past that the word before gives the time
     back. A pause after a word takes up its delay; a lock-up (``lockups``,
-    (start, end) pairs) never does: the word before it ends when it starts."""
+    (start, end) pairs) never does: the word before it ends when it starts.
+    A word that leaves under ``SHORTEST_TALK_SECONDS`` (a lock-up cuts in right
+    after it) comes in that much earlier, out of the word before it."""
     if min_seconds <= 0:
         return states
     result, cursor = [], float("-inf")
@@ -2176,6 +2167,13 @@ def _hold_talk_words(states, min_seconds: float, lockups=(), max_lag: float = .1
             start = max(state.start, cursor)
             if start < state.end - 1e-6:
                 result.append(state if start == state.start else replace(state, start=start))
+    for i in range(1, len(result)):
+        before, word = result[i - 1], result[i]
+        if (word.rendered_words and before.rendered_words and before.end > word.start - 1e-3
+                and word.end - word.start < SHORTEST_TALK_SECONDS - 1e-6):
+            start = max(word.end - SHORTEST_TALK_SECONDS, (before.start + word.end) / 2)
+            if start < word.start:
+                result[i - 1], result[i] = replace(before, end=start), replace(word, start=start)
     return result
 
 
@@ -2248,7 +2246,7 @@ def _lockup_geometry(choice: CardChoice, video, card: BackgroundCardStyle, face,
         accent = choice.lead[-1][0] if choice.accent_fill else None
         room = video.width * lock.max_width_ratio
 
-        lead_baseline = baseline - x_height + lock.lead_overlap_share * x_height
+        lead_baseline = baseline - x_height
         if accent is None:
             line = " ".join(text for text, _ in small)
             lruns, lbox = _card_line(lead_path, px, line, card.tracking_em, card.lead_in.word_space_em)
@@ -2317,14 +2315,6 @@ def _slide_frames(choice, geometry, fps, card: BackgroundCardStyle, video):
     onsets = [*choice.onsets, *(t for _, t in choice.lead)]
     sizes = [geometry.font_px] * big + [px for _, _, px in geometry.lead_slots]
     sizes += [geometry.font_px] * (len(onsets) - len(sizes))
-    # The hold's growth acts about each word's own ink centre; offset every
-    # word away from the lock-up's centre too, so the gaps grow with it.
-    left, top, right, bottom = geometry.card
-    centre = ((left + right) / 2, (top + bottom) / 2)
-    slots = [slot for _, slot in geometry.words] + [slot for _, slot, _ in geometry.lead_slots]
-    heights = [geometry.baseline - geometry.font_px * .35] * big + [
-        (geometry.lead_baseline or geometry.baseline) - size * .35 - rise
-        for size, rise in zip(sizes[big:], (*geometry.lead_rises, *[0] * len(sizes)))]
     cuts = {choice.start, choice.end, *onsets}
     cuts |= {k * frame for k in range(ceil(choice.start / frame - 1e-6), floor(choice.end / frame + 1e-6) + 1)}
     cuts = sorted(t for t in cuts if choice.start - 1e-6 <= t <= choice.end + 1e-6)
@@ -2344,7 +2334,6 @@ def _slide_frames(choice, geometry, fps, card: BackgroundCardStyle, video):
         path = paths[index]
         speed = max(1., .35 / max(frame, choice.end - onset - LANDED_FRAMES * frame))
         x = -path * _curve_offset((time - onset) * speed, slide.curve)
-        x += slide.drift_ratio * video.width * max(0., time - choice.start)
         if time > exit_start:
             x += slide.exit_ratio * video.width * ((time - exit_start) / max(frame, slide.exit_seconds)) ** 2
         return x
@@ -2359,11 +2348,8 @@ def _slide_frames(choice, geometry, fps, card: BackgroundCardStyle, video):
                 continue
             x0, x1 = place(index, onset, a), place(index, onset, a + frame)
             t = a - onset
-            scale = 1 + slide.grow_per_second * max(0., a - choice.start)
-            spread = scale - 1
             shown[index] = (1., WordTransform(
-                dx=round(x0 + (slots[index] - centre[0]) * spread, 2),
-                dy=round((heights[index] - centre[1]) * spread, 2), scale=round(scale, 4),
+                dx=round(x0, 2),
                 blur=round(slide.blur_em * sizes[index] * exp(-t / slide.blur_seconds), 2),
                 motion_blur=round(abs(x1 - x0), 2) if t < slide.smear_seconds or a >= exit_start else 0.,
                 motion_angle=0., skew=skew if index < big else 0.))
@@ -2395,13 +2381,15 @@ def plan_keyword_cards(states, plans, video, analyses, style, card: BackgroundCa
     starts = [plan.caption.start - 1e-6 for plan in plans]
     carded = {i for choice in choices for i in (choice.caption_indices or (choice.caption_index,))}
     picks_some = card.headlines is not None or card.lockup is not None
+    opener = None  # the opening lock-up, under which no talk word shows
     emptied = [replace(state, rendered_words=[], visual_style=None)
                if not picks_some or bisect_right(starts, state.start) - 1 in carded else state
                for state in states]
     faces = shot_face_bands(analyses)
     if card.lockup is not None:  # the talk words, placed by the face
         if card.lockup.opening_head and choices and choices[0].enter_from == "head":
-            emptied = _without_talk_during(emptied, choices[0].start, choices[0].end)
+            opener = choices[0]
+            emptied = _without_talk_during(emptied, opener.start, opener.end)
         emptied = [_place_talk_word(state, style, video, faces, card.lockup.talk) for state in emptied]
         emptied = _hold_talk_words(emptied, card.lockup.talk.min_seconds,
                                    [(choice.start, choice.end) for choice in choices])
@@ -2451,6 +2439,8 @@ def plan_keyword_cards(states, plans, video, analyses, style, card: BackgroundCa
         record["card"], record["end"] = list(geometry.card), round(choice.end, 3)
     under = _small_line_baselines(cards, tops, chins, video, card)
     result, blocks = _splice_cards(emptied, cards, card, style, video, fps, under)
+    if opener is not None:  # for the quality gate: its words left out are a design choice
+        blocks = [dict(b, hides_talk=True) if b["start"] == opener.start else b for b in blocks]
     compositor = dict(behind_subject=any(b["mode"] == "BEHIND_SUBJECT" for b in blocks),
         headline_blocks=tuple(blocks),
         frame_analyses=[replace(f, foreground_map=f.person_map, clutter_map=None, motion_map=None,
@@ -2917,7 +2907,10 @@ def _poster_cards(cards, video, tops, chins, card: BackgroundCardStyle, people=(
         # The head word goes behind a head: in a shot with no face (hands,
         # products, screens) a moving arm or object would swallow it, and one
         # the person would hide too much of (a short word on a close-up, or
-        # pushed down by the top margin) does not read; both come in front.
+        # pushed down by the top margin) does not read; both come in front,
+        # unless a wide picture has room for the word beside the head.
+        if chin is not None and x1 - x0 > y1 - y0:
+            placed[0] = _beside_head(placed[0], person, card, video, x0, x1)
         head_behind = (chin is not None
                        and _hidden_share(person, placed[0].card, video) <= card.poster.max_hidden_share)
         colour = card.poster.second_chest_color
@@ -2929,6 +2922,31 @@ def _poster_cards(cards, video, tops, chins, card: BackgroundCardStyle, people=(
                     geometry, behind and number == 0 and head_behind)
                    for number, ((choice, _, behind), geometry) in enumerate(zip(page, placed)))
     return out
+
+
+def _beside_head(geometry: CardGeometry, person, card: BackgroundCardStyle, video, left: int, right: int) -> CardGeometry:
+    """``geometry`` slid the least way sideways, inside ``left`` to ``right``
+    px, that leaves the person hiding ``beside_hidden_share`` of its big word,
+    or failing that ``max_hidden_share``; as given when it already reads or
+    neither side has room (in front it would cover the face)."""
+    poster = card.poster
+    if _hidden_share(person, geometry.card, video) <= poster.max_hidden_share:
+        return geometry
+    from magic_hour_subtitles._3_creative.typography.typography import FONT_REGISTRY, measure_text
+    margin = round(video.width * LEAD_IN_EDGE_MARGIN_RATIO)
+    x0, y0, x1, y1 = geometry.card
+    if geometry.lead_slots:  # the small words centred over it can be the wider line
+        box = measure_text(str(FONT_REGISTRY[card.lead_in.font_key].path), geometry.lead_slots[0][2],
+                           " ".join(text for text, _, _ in geometry.lead_slots), card.tracking_em).bbox
+        margin += max(0, ceil((box[2] - box[0] - (x1 - x0)) / 2))
+    step = max(1, video.width // 160)
+    shifts = sorted((dx for dx in range(left + margin - x0, right - margin - x1 + 1, step)), key=abs)
+    hidden = [(dx, _hidden_share(person, (x0 + dx, y0, x1 + dx, y1), video)) for dx in shifts]
+    for most in (poster.beside_hidden_share, poster.max_hidden_share):
+        for dx, share in hidden:
+            if share <= most:
+                return _moved(geometry, dx, 0)
+    return geometry
 
 
 def _body_px(text: str, size: int, card: BackgroundCardStyle) -> float:
@@ -3076,12 +3094,55 @@ def _card_frames(choice, geometry):
     return [(choice.start, choice.end, (x0, x1))] if choice.end - choice.start > 1e-6 else []
 
 
+def _frame_scale(words, style, video) -> float:
+    """The size, 1 or less, at which ``words`` fit the frame with their effects:
+    1 for any card that fits already. Text is sized by its letters; on a very
+    small video the glow around them, which has a least width, can be what
+    does not fit."""
+    from magic_hour_subtitles._4_layout.text_measurement import measure_rendered_state_bounds
+    scale = 1.
+    for _ in range(8):
+        box = measure_rendered_state_bounds(style, SubtitleState(
+            rendered_words=[_scaled(word, scale) for word in words], start=0., end=1.))
+        # Whole pixels: ``_into_frame`` moves the card by them.
+        width, height = (ceil(box[2]) - floor(box[0]), ceil(box[3]) - floor(box[1])) if box else (0, 0)
+        if width <= video.width and height <= video.height:
+            break
+        scale *= .98 * min(1., video.width / width, video.height / height)
+    return scale
+
+
+def _scaled(word, scale: float):
+    return word if scale == 1. else replace(word, x=round(word.x * scale), y=round(word.y * scale),
+                                           scale=word.scale * scale)
+
+
+def _into_frame(words, style, video, rectangle=None) -> tuple[int, int]:
+    """The shift that brings a card's words, effects and ``rectangle`` included, back inside the
+    frame: (0, 0) for any card already inside, as the templates' own faces are.
+    An accented capital or a chosen face can rise above the measured height,
+    and the final check refuses text outside the frame."""
+    from magic_hour_subtitles._4_layout.text_measurement import measure_rendered_state_bounds
+    box = measure_rendered_state_bounds(style, SubtitleState(rendered_words=list(words), start=0., end=1.))
+    if box is None:
+        return 0, 0
+    if rectangle is not None:
+        box = (*map(min, box[:2], rectangle[:2]), *map(max, box[2:], rectangle[2:]))
+    left, top, right, bottom = floor(box[0]), floor(box[1]), ceil(box[2]), ceil(box[3])
+    dx = max(-left, min(0, video.width - right)) if right - left <= video.width else 0
+    dy = max(-top, min(0, video.height - bottom)) if bottom - top <= video.height else 0
+    return dx, dy
+
+
 def _splice_cards(states, cards, card, style, video, fps, under=None):
     """Split states at card frame boundaries and add each card's word and rectangle.
 
     Gaps inside a card interval get card-only states. Returns the new states
-    and one compositor headline block per card.
+    and one compositor headline block per card. States, cuts and cards are in
+    time order and searched, so the work grows with the video's length, not
+    with its square.
     """
+    from bisect import bisect_left, bisect_right
     if not cards:
         return list(states), []
     if card.motion.kind == "settle":
@@ -3102,10 +3163,16 @@ def _splice_cards(states, cards, card, style, video, fps, under=None):
     cuts_all = sorted({t for segs in frames.values() for a, b, _, _ in segs for t in (a, b)})
     result = []
     for state in sorted(states, key=lambda s: s.start):
-        cuts = sorted({state.start, state.end, *(t for t in cuts_all if state.start < t < state.end)})
+        inside = cuts_all[bisect_right(cuts_all, state.start):bisect_left(cuts_all, state.end)]
+        cuts = sorted({state.start, state.end, *inside})
         result.extend(replace(state, start=a, end=b) for a, b in zip(cuts, cuts[1:]))
+    starts = [s.start for s in result]
+    # The latest end so far: states may overlap, so their ends are not in order.
+    reach = list(accumulate((s.end for s in result), max))
+    filled, recent = [], []  # the cards' gap states; those a later card can still meet
     for choice, _, _ in cards:
-        covered = sorted((s.start, s.end) for s in result if s.end > choice.start and s.start < choice.end)
+        near = result[bisect_right(reach, choice.start):bisect_left(starts, choice.end)]
+        covered = sorted((s.start, s.end) for s in (*near, *recent) if s.end > choice.start and s.start < choice.end)
         cursor, gaps = choice.start, []
         for a, b in covered:
             if a > cursor + 1e-6:
@@ -3113,8 +3180,11 @@ def _splice_cards(states, cards, card, style, video, fps, under=None):
             cursor = max(cursor, b)
         if cursor < choice.end - 1e-6:
             gaps.append((cursor, choice.end))
-        result.extend(SubtitleState(rendered_words=[], start=a, end=b) for a, b in gaps)
-    result.sort(key=lambda s: s.start)
+        new = [SubtitleState(rendered_words=[], start=a, end=b) for a, b in gaps]
+        filled += new
+        recent = [s for s in (*recent, *new) if s.end > choice.start]
+    result = sorted((*result, *filled), key=lambda s: s.start)
+    starts = [s.start for s in result]
     # Card words carry a resolved font path; this style applies the card's tracking to it.
     card_style = replace(style, primary_tracking_em=card.tracking_em, resolved_font_tracking=True,
                          text_blend_mode="normal")
@@ -3138,11 +3208,25 @@ def _splice_cards(states, cards, card, style, video, fps, under=None):
                                   shadow_blur=round(OVER_PERSON_SHADOW_BLUR_EM * px, 2))
         all_words = _card_words(choice, geometry, card, card_style.font_size, video,
                                 small_baseline=(under or {}).get(id(choice)))
+        segments = frames[id(choice)]
+        # An entrance may start above or below the resting place; it counts too.
+        offsets = {v[1] for _, _, _, shown in segments for v in (shown or {}).values()
+                   if not isinstance(v[1], WordTransform)}
+        reached = [*all_words, *(replace(word, y_offset=offset) for offset in offsets for word in all_words)]
+        scale = _frame_scale(reached, state_style, video) if card.card_color is None else 1.
+        if scale != 1.:
+            all_words = [_scaled(word, scale) for word in all_words]
+            reached = [_scaled(word, scale) for word in reached]
+        dx, dy = _into_frame(reached, state_style, video, geometry.card if card.card_color is not None else None)
+        if dx or dy:
+            all_words = [replace(word, x=word.x + dx, y=word.y + dy) for word in all_words]
+            y0, y1 = y0 + dy, y1 + dy
         big = len(geometry.words)
-        for i, state in enumerate(result):
-            if not (choice.start - 1e-6 <= state.start and state.end <= choice.end + 1e-6):
+        for i in range(bisect_left(starts, choice.start - 1e-6), bisect_right(starts, choice.end + 1e-6)):
+            state = result[i]
+            if state.end > choice.end + 1e-6:
                 continue
-            rect, shown = next(((r, v) for a, b, r, v in frames[id(choice)] if a - 1e-6 <= state.start < b - 1e-6),
+            rect, shown = next(((r, v) for a, b, r, v in segments if a - 1e-6 <= state.start < b - 1e-6),
                                (None, None))
             # shown None: every word in place (cut entries).
             keep = range(len(all_words)) if shown is None else sorted(shown)
@@ -3168,7 +3252,7 @@ def _splice_cards(states, cards, card, style, video, fps, under=None):
             if rect is not None and card.card_color is not None:
                 # The card rectangle is a horizontal line of thickness h; a wide
                 # line covers y - (h - 1) // 2 onwards, so this fills y0..y1 - 1.
-                lines = (*lines, ResolvedDecorationLine(x1=rect[0], x2=rect[1], y=y0 + (y1 - y0 - 1) // 2,
+                lines = (*lines, ResolvedDecorationLine(x1=rect[0] + dx, x2=rect[1] + dx, y=y0 + (y1 - y0 - 1) // 2,
                                                         thickness=y1 - y0, color=card.card_color))
             offset = len(state.rendered_words)
             indices = tuple(offset + n for n, k in enumerate(keep)

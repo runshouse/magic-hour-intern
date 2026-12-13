@@ -8,7 +8,9 @@ for all three display modes (karaoke, word, chunk).
 from __future__ import annotations
 
 import logging
+from bisect import bisect_left, bisect_right
 from dataclasses import replace
+from itertools import accumulate
 from math import ceil, floor
 
 from PIL import ImageFont
@@ -512,12 +514,17 @@ def approve_execution_geometry(states, plans, video, style, layout, *, fit_rest_
     bottom = floor(min(video.height, video.height - layout.margin_y, safe.bottom))
     result = list(states)
     groups = {}
+    # The first caption (in start order) not over before a word is its own:
+    # searched on the latest end so far, so the work does not grow with the
+    # square of the video's length.
+    ends = list(accumulate((plan.caption.end for plan in plans), max))
     for index, state in enumerate(result):
         if not state.rendered_words:
             continue
         onset = min(word.raw_start for word in state.rendered_words)
-        caption_index = next((i for i, plan in enumerate(plans)
-                              if plan.caption.start - .001 <= onset <= plan.caption.end + .001), index)
+        caption_index = bisect_left(ends, onset - .001)
+        if caption_index == len(plans) or plans[caption_index].caption.start - .001 > onset:
+            caption_index = index
         groups.setdefault(caption_index, []).append(index)
     records = []
     for caption_index, indices in groups.items():
@@ -573,7 +580,7 @@ def approve_execution_geometry(states, plans, video, style, layout, *, fit_rest_
 
 
 
-def check_final_captions(states, captions, video, style) -> dict:
+def check_final_captions(states, captions, video, style, headline_blocks=()) -> dict:
     """Independent check of a sealed plan's drawn captions: the render quality gate.
 
     A violation is an engine, speech or font fault. The first two invariants
@@ -585,7 +592,10 @@ def check_final_captions(states, captions, video, style) -> dict:
       travel in from beyond the edge and are clipped like CSS
       (``approve_execution_geometry(fit_rest_only=True)``).
     - ``unshown_words``: (word start, word) of spoken words that no visible
-      state draws between the word's onset and its caption's end.
+      state draws between the word's onset and its caption's end. A number
+      may be drawn in digits ("two" as "2"), and words spoken under a block of
+      ``headline_blocks`` that ``hides_talk`` (Luxe's opener) are left out by
+      design.
     - ``undrawable_words``: (state start, word, missing characters), once per
       word, of drawn words with characters their face has no glyph for; they
       render as empty boxes or not at all (Cyrillic in a Latin-only face).
@@ -597,12 +607,14 @@ def check_final_captions(states, captions, video, style) -> dict:
     under the chin.
     """
     import re
+    from magic_hour_subtitles._3_creative.style.keyword_card_treatments import SPOKEN_DIGITS
     from magic_hour_subtitles._3_creative.typography.typography import (
         FONT_REGISTRY, measure_word, missing_glyphs)
     from magic_hour_subtitles._4_layout.text_measurement import measure_rendered_state_bounds
 
     def token(text):
-        return re.sub(r"[\W_]", "", text.casefold())  # Apostrophe styles and punctuation differ.
+        bare = re.sub(r"[\W_]", "", text.casefold())  # Apostrophe styles and punctuation differ.
+        return SPOKEN_DIGITS.get(bare, bare)
     outside = []
     for state in states:
         if not state.rendered_words or any(word.opacity < 1 for word in state.rendered_words):
@@ -611,6 +623,9 @@ def check_final_captions(states, captions, video, style) -> dict:
         if box and (box[0] < 0 or box[1] < 0 or box[2] > video.width or box[3] > video.height):
             outside.append(round(state.start, 3))
     unshown = []
+    quiet = [(block["start"], block["end"]) for block in headline_blocks or () if block.get("hides_talk")]
+    timeline = sorted(states, key=lambda state: state.start)
+    onsets, reach = [s.start for s in timeline], list(accumulate((s.end for s in timeline), max))
     for index, caption in enumerate(captions):
         stop = max(caption.end, captions[index + 1].start if index + 1 < len(captions) else video.duration)
         # A word counts as shown when a state draws it between its onset and
@@ -618,9 +633,12 @@ def check_final_captions(states, captions, video, style) -> dict:
         # repeat a word ("I think I ...") in different states.
         drawn = [(state.start, state.end, {token(w.text) for w in state.rendered_words
                                            if w.opacity >= .5 and w.visible_characters != 0})
-                 for state in states if state.end > caption.start - 1e-3 and state.start < stop + 1e-3]
+                 for state in timeline[bisect_right(reach, caption.start - 1e-3):bisect_left(onsets, stop + 1e-3)]
+                 if state.end > caption.start - 1e-3]
         for word, onset in zip(caption.words, caption.word_starts):
             wanted = token(word)
+            if any(start - 1e-3 <= onset < end - 1e-3 for start, end in quiet):
+                continue
             if wanted and not any(end > onset - 1e-3 and wanted in words for _start, end, words in drawn):
                 unshown.append((round(onset, 3), wanted))
     undrawable = {}

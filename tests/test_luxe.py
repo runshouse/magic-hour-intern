@@ -134,7 +134,7 @@ def test_lock_ups_stay_inside_the_frame():
                 assert x1 - x0 <= cards.LUXE.lockup.max_width_ratio * video.width + 2
 
 
-def test_words_slide_in_from_the_left_settle_drift_and_smear_out_right():
+def test_words_slide_in_from_the_left_settle_and_smear_out_right():
     choice = cards.CardChoice(0, "buyers", 0., 2., (0.,), (("the right", 0.),), enter_from="chest")
     geometry = cards._lockup_geometry(choice, PORTRAIT, cards.LUXE, None)
     segments = cards._slide_frames(choice, geometry, 30., cards.LUXE, PORTRAIT)
@@ -311,13 +311,17 @@ def test_the_opener_has_both_colours_as_the_reference():
     assert two and all(w.fill_gradient == cards.LUXE_MAGENTA and w.opacity == 1. for w in two)
     # With no number, the sentence's last key word is the accent ("Baku"), not a lock-up of its own.
     texts = "It was on the Tuesday of Baku.".split()
-    choices = cards.pick_lockups(one_word_plans(texts), one_word_states(texts), cards.LUXE, [])
+    face = [SimpleNamespace(timestamp=0., scene_cut=True,
+                            face_directions=[SimpleNamespace(box=(.42, .16, .58, .31), confidence=.9)])]
+    choices = cards.pick_lockups(one_word_plans(texts), one_word_states(texts), cards.LUXE, face)
     assert [t for t, _ in choices[0].lead][-1] == "Baku" and "Baku" not in [c.text for c in choices]
 
 
 def test_white_words_have_no_shadow_and_held_lock_ups_stay_still():
     assert style_for().shadow_alpha == 0
-    assert cards.LUXE.motion.slide.drift_ratio == 0 and cards.LUXE.motion.slide.grow_per_second == 0
+    states, _, _ = plan(SENTENCE)
+    held = [w.transform for s in states if .9 < s.start < 1.2 for w in s.rendered_words if w.text == "I" and w.transform]
+    assert held and {(t.dx, t.dy, t.scale) for t in held} == {(0., 0., 1.)}
 
 
 def test_the_opener_stacks_its_small_words_on_two_lines_beside_the_accent():
@@ -385,7 +389,7 @@ def test_the_opener_stack_sits_on_the_big_word_as_measured():
     assert g.lead_slots[0][2] == max(8, round(g.font_px * lock.lead_size_share))
     assert g.lead_slots[-1][2] == round(g.font_px * lock.accent_size_share)
     assert g.lead_baseline < g.baseline  # the lower line stands on the big word's x-height top
-    assert lock.lead_size_share == .62 and lock.lead_overlap_share == 0.
+    assert lock.lead_size_share == .62
 
 
 def test_white_words_are_plain_without_shadow_glow_haze_or_stroke():
@@ -491,3 +495,84 @@ def test_held_talk_words_never_spill_into_a_lockup():
     assert all(s.end <= .15 + 1e-9 for s in held if s.rendered_words)
     assert held[-1] == lockup and all(a.end <= b.start + 1e-9 for a, b in zip(held, held[1:]))
     assert [s.rendered_words[0].text for s in held[:3]] == ["that", "gave", "me"]  # none squeezed out
+
+
+def test_without_a_face_no_lock_up_holds_over_other_words():
+    """With no face a lock-up sits on the talk words' own line: it was held
+    behind the person as in a far shot, and "can" was drawn inside "million"."""
+    texts = "Hello there everyone. We made over 5 million that you can have with us for so long.".split()
+    states, _, records = plan(texts)
+    assert [r["mode"] for r in records][1:] == ["FOREGROUND"] * (len(records) - 1)
+    assert all(a["end"] <= b["start"] + 1e-6 for a, b in zip(records, records[1:]))
+    for state in states:
+        kinds = {w.resolved_font_path is None for w in state.rendered_words}
+        assert len(kinds) < 2 or state.end - state.start < .002
+
+
+def test_the_opener_leaves_before_the_next_sentence_and_the_gate_knows_what_it_hides():
+    """Its hold hid the next sentence's first words ("I had"); the words of its
+    own sentence are left out by design, and "two" is drawn as "2"."""
+    from magic_hour_subtitles._4_layout.layout import check_final_captions
+    for texts in ("Hello everyone. I had to get to the race.".split(), TALK_AFTER):
+        states, compositor, records = plan(texts, step=.2)
+        sentence_end = next(i for i, t in enumerate(texts) if t.endswith("."))
+        assert records[0]["end"] <= (sentence_end + 1) * .2 + 1e-6
+        blocks = compositor["headline_blocks"]
+        assert [bool(b.get("hides_talk")) for b in blocks] == [True] + [False] * (len(blocks) - 1)
+        captions = [SimpleNamespace(words=[t], word_starts=[i * .2], start=i * .2, end=i * .2 + .15)
+                    for i, t in enumerate(texts)]
+        checks = check_final_captions(states, captions, PORTRAIT, style_for(), blocks)
+        assert checks["unshown_words"] == []
+
+
+def test_footage_colours_are_applied_with_no_lock_up_behind_the_person(tmp_path, monkeypatch):
+    """They were skipped: the gold stayed flat unless the video opened behind the head."""
+    from magic_hour_subtitles._5_render import compositor
+    seen = []
+    monkeypatch.setattr(compositor, "_compose_headline_alpha", lambda *a, **k: seen.append(k["headline_blocks"]))
+    monkeypatch.setattr(compositor, "_compose_normal", lambda *a, **k: seen.append("normal"))
+    for tint in (("#FDC701", cards.LUXE.footage_tint), None):
+        block = dict(start=0., end=1., mode="FOREGROUND", states=((0., ()),), card_states=((0., (0,)),))
+        if tint:
+            block["footage_tint"] = tint
+        compositor._compose_final(tmp_path / "s.mp4", tmp_path / "o.mkv", tmp_path / "out.mp4", tmp_path, PORTRAIT,
+                                  behind_subject=False, frame_analyses=[], occlusion_decisions=[], mask_dilate=0,
+                                  mask_blur=0, headline_blocks=[block])
+    assert seen[0][0]["footage_tint"] and seen[1] == "normal"
+
+
+def test_a_lock_up_in_front_renders_in_footage_colours_without_a_person_matte(tmp_path, monkeypatch):
+    from magic_hour_subtitles._0_media.ffmpeg import get_video_info, run_ffmpeg
+    from magic_hour_subtitles._0_media.frames import open_video_capture
+    from magic_hour_subtitles._1_understanding import person_matte
+    from magic_hour_subtitles._5_render.compositor import compose
+
+    def refuse(*a, **k):
+        raise AssertionError("no word is behind the person")
+    monkeypatch.setattr(person_matte, "person_matte_provider", refuse)
+    source = tmp_path / "bright.mp4"
+    run_ffmpeg("-y", "-f", "lavfi", "-i", "color=white:size=360x640:rate=30:duration=1.6", "-pix_fmt", "yuv420p",
+               str(source))
+    video = get_video_info(source)
+    font = cards.card_font_path(cards.LUXE)
+    word = RenderedWord("luxury", 180, 400, scale=.6, resolved_font_path=font, resolved_color=cards.LUXE.text_color)
+    state = SubtitleState([word], 0., 1.5)
+    block = dict(start=0., end=1.5, mode="FOREGROUND", states=((0., ()),), card_states=((0., (0,)),),
+                 footage_tint=(cards.LUXE.text_color, cards.LUXE.footage_tint))
+    output = compose(source, tmp_path / "out.mp4", [state], video, style_for(video), headline_blocks=(block,),
+                     dense_person_matte=True, frame_analyses=[])
+    capture = open_video_capture(output)
+    capture.set(1, 20)
+    frame = capture.read()[1]
+    capture.release()
+    ink = frame[frame[..., 0] < 60]  # the gold's blue is near 0; the footage is white
+    assert len(ink) > 100 and np.median(ink[..., 1]) < 185  # over bright: orange-gold (171), not #FDC701 (199)
+
+
+def test_a_word_cut_off_by_a_lock_up_still_shows_for_two_frames():
+    """"of" spoken 35 ms before a lock-up showed for one frame."""
+    def state(text, start, end):
+        return SubtitleState([RenderedWord(text, 360, 700)] if text else [], start, end)
+    held = cards._hold_talk_words([state("out", .4, .7), state("of", .7, .735), state("", .735, 1.5)], .17,
+                                  [(.735, 1.5)])
+    assert [(round(s.start, 3), round(s.end, 3)) for s in held] == [(.4, .655), (.655, .735), (.735, 1.5)]

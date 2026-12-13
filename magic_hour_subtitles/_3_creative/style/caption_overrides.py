@@ -37,7 +37,7 @@ How they apply, by family:
 - Spotlight: a caption-line template whose highlight is its pill:
   ``highlight_color`` recolours the pill, ``text_color`` the words off it
   (the karaoke pass, after it, gives the spoken word the pill's text colour), and ``font`` every word.
-- Swatch: none; its looks (``CaptionTemplateSpec.variants``) are its choices.
+- Swatch: none; its letters are cut from magazines in their own faces and colours.
 """
 
 from __future__ import annotations
@@ -174,21 +174,23 @@ def apply_overrides(spec: CaptionTemplateSpec, overrides: CaptionOverrides | Non
                        color=overrides.text_color or card.lead_in.color)
         return replace(spec, background_card=replace(
             card, lead_in=lead, font_key=highlight or card.font_key,
-            text_color=overrides.highlight_color or card.text_color))
+            text_color=overrides.highlight_color or card.text_color,
+            # A chosen colour stays as chosen: no re-tinting by the footage (Blaze's red).
+            footage_tint=None if overrides.highlight_color else card.footage_tint))
     if family == "lockup":
         lead = replace(card.lead_in, font_key=font or card.lead_in.font_key,
                        color=overrides.text_color or card.lead_in.color)
         lock = card.lockup
-        footage_tint = card.footage_tint
+        footage_tint, footage_lift = card.footage_tint, card.footage_lift
         if overrides.highlight_color:
             flat = ((0., overrides.highlight_color), (1., overrides.highlight_color))
             lock = replace(lock, fills=(flat,))
-            footage_tint = None  # the chosen colour stays as chosen, never re-tinted gold
+            footage_tint, footage_lift = None, ()  # the chosen colour stays as chosen, never re-tinted
         if highlight:
             lock = replace(lock, slant_font_key=None)  # the chosen font, slanted, not the template's italic
         return replace(spec, preset=replace(preset, primary_font=font or preset.primary_font,
                                             hero_font=font or preset.hero_font),
-                       background_card=replace(card, lead_in=lead, lockup=lock, footage_tint=footage_tint,
+                       background_card=replace(card, lead_in=lead, lockup=lock, footage_tint=footage_tint, footage_lift=footage_lift,
                                                font_key=highlight or card.font_key))
     # Headline and blended families: the caption line is the preset's, the
     # punch-line or giant words the card's.

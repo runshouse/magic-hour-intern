@@ -574,7 +574,7 @@ TEMPLATE_CATALOG["overdrive"] = replace(
 # Real-estate promo recreation (Rahul's reference 2026-12-10), same owner as
 # Overdrive: every word is its own block; picked phrases become lock-ups
 # (small white words over one big gold, magenta or white word, sliding in
-# from the left) and the rest stay talk words, one at a time in white light
+# from the left) and the rest stay talk words, one at a time in white medium
 # italics, sized and placed by the face (LUXE).
 TEMPLATE_CATALOG["luxe"] = replace(
     TEMPLATE_CATALOG["overdrive"], template_id="luxe",
