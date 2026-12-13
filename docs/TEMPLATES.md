@@ -1435,7 +1435,9 @@ preset `BLAZE`; `--caption-style-preset blaze`.
   has no such room and keeps the word in front.
   Measured: the reference hides 9% of FINALLY; words that still read hide
   up to 33% (TUESDAY, FLIGHT, RACE. on a large head); ones that do not, 37% and more ("like" on a close-up, "HE" pushed down by the
-  top margin, 67%).
+  top margin, 67%). A poster running over a cut goes by the face and head of
+  the shot its head word is mostly seen in (`_mostly_shown_at`), so a word
+  coming in just before a cut to a close-up stays off the face.
   Later groups are lower case and stack from the chest place, 3% of the
   height above the face detector's chin line (49% down with no face; the
   reference's "release" starts 628 px against a 668 px chin line), each

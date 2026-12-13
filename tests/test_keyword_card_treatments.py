@@ -1241,6 +1241,19 @@ class BlazeMotionTests(unittest.TestCase):
         (_, _, behind), = cards._poster_cards(page, self.video, [(0., .12)], [(0., .3)], cards.BLAZE)
         self.assertTrue(behind)  # without a person map: behind, as the reference
 
+    def test_a_poster_over_a_cut_goes_by_the_shot_it_is_mostly_seen_in(self):
+        g = cards.CardGeometry(font_px=100, words=(("x", 360),), baseline=300, card=(80, 220, 640, 320))
+        page = [(cards.CardChoice(0, "HE", .4, 1.4, (.4,), (("and", .4),)), g, True)]
+
+        def behind(cut, before, after):
+            (_, _, result), = cards._poster_cards(page, self.video, [(0., .35), (cut, .35)],
+                                                  [(0., before), (cut, after)], cards.BLAZE)
+            return result
+        self.assertTrue(behind(.6, None, .52))   # just before the cut to a face: never over the face
+        self.assertFalse(behind(.6, .52, None))  # just before the cut to hands or a product
+        self.assertTrue(behind(1.2, .52, None))  # mostly on the face it starts on
+        self.assertFalse(behind(2., None, .52))  # the cut comes after the poster
+
     def test_a_head_word_with_room_above_the_head_stays_behind(self):
         person = np.zeros((128, 72))
         person[int(.35 * 128):, 30:43] = 1.  # a head 130 px wide, as the reference's

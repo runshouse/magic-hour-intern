@@ -1506,6 +1506,17 @@ def _head_top_at(time: float, tops: list[tuple[float, float | None]]) -> float |
     return current
 
 
+def _mostly_shown_at(start: float, end: float, shots) -> float:
+    """``start``, or the start of the later shot (``shots``: (start, value)
+    per shot) that ``start`` to ``end`` mostly falls in: speech runs over
+    cuts, so a word can come in just before one."""
+    starts = [time for time, _ in shots]
+    spans = [(min(end, until) - max(start, since), -max(start, since))
+             for since, until in zip([float("-inf"), *starts[1:]], [*starts[1:], float("inf")])]
+    seconds, since = max(spans, default=(0., -start))
+    return -since if seconds > 0 else start
+
+
 def fit_card(text, video, card: BackgroundCardStyle, head_top: float | None = None,
              picture: tuple[int, int] | None = None) -> CardGeometry:
     """Text spans the card width; the card height follows the type, capped.
@@ -2945,8 +2956,12 @@ def _poster_cards(cards, video, tops, chins, card: BackgroundCardStyle, people=(
             if (0 < following - end <= POSTER_HOLD_SECONDS
                     and not any(end - CUT_MARGIN_SECONDS < cut < following + CUT_MARGIN_SECONDS for cut in cuts)):
                 end = following
-        head_top = _head_top_at(page[0][0].start, tops)
-        chin = _head_top_at(page[0][0].start, chins)
+        # The shot its head word is mostly seen in, not the one it starts in:
+        # a word coming in just before a cut to a close-up belongs to the face.
+        first = page[0][0]
+        seen = _mostly_shown_at(first.onsets[0] if first.onsets else first.start, end, tops)
+        head_top = _head_top_at(seen, tops)
+        chin = _head_top_at(seen, chins)
         person = _person_map_between(people, page[0][0].start, end) if people else None
         head_top = _window_head_top(person, head_top)
         x0, y0, x1, y1 = _picture_between(pictures, page[0][0].start, end, video)
