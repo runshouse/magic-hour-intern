@@ -602,6 +602,24 @@ class HeadAnchoredPlacementTests(unittest.TestCase):
         lead = [w for s in states for w in s.rendered_words if w.resolved_font_path.endswith("Kalam-Bold.ttf")]
         self.assertTrue(lead and min(w.y for w in lead) < min(tops))
 
+    def test_skyline_goes_up_only_as_far_as_the_speaker_needs(self):
+        # Rahul 2026-12-14: pinned to the top whoever the speaker was looked odd.
+        own = round(PORTRAIT.height * WORDS.layout.portrait_anchor_ratio)
+        highest = round(PORTRAIT.height * WORDS.adaptive.crowded_top_ratio)
+
+        def placed(person):
+            _, _, records = self.plan([frame(t / 10, person) for t in range(23)], WORDS)
+            return [r["card"] for r in records]
+        small = np.zeros((160, 90), dtype=np.uint8)
+        small[40:, 43:47] = 255  # far away, crossing one or two letters
+        self.assertTrue(all(card[1] == own for card in placed(small)))
+        head = cards.shot_head_tops([frame(0., person_from(.25))])[0][1] * PORTRAIT.height
+        resting = placed(person_from(.25))
+        self.assertTrue(all(card[1] >= highest for card in resting))
+        on_the_head = {card[3] for card in resting if card[1] > highest}
+        self.assertLessEqual(len(on_the_head), 1)  # one line for the whole shot
+        self.assertTrue(all(abs(bottom - head) < .04 * PORTRAIT.height for bottom in on_the_head))
+
 
 class TemplatePlacedGeometryTests(unittest.TestCase):
     def test_execution_gate_checks_but_never_refits_template_placed_blocks(self):
@@ -868,21 +886,28 @@ class HorizonTests(unittest.TestCase):
         self.assertGreater(y, chin)  # below the chin, never on the face
         self.assertLess(y, chin + HORIZON.lead_in.font_px(PORTRAIT) * 2)
 
-    def test_with_a_face_the_big_words_fit_above_the_head(self):
-        # Rahul 2026-12-01: up like Billboard and Skyline, at most a quarter of
-        # their ink behind the head.
+    def test_with_a_face_the_big_words_rest_on_the_head_or_stay_where_they_hang(self):
+        # Rahul 2026-12-14: the words go up only as far as the speaker needs,
+        # at most a quarter of their ink behind the head.
         from magic_hour_subtitles.core.models import FaceDirectionEvidence
         face = FaceDirectionEvidence((.4, .1, .6, .3), "front", .95)
-        person = np.zeros((160, 90), dtype=np.uint8)
-        person[48:, 30:60] = 255  # head top at 30% of the height
-        full = [replace(a, person_map=person, foreground_map=person, map_width=90, map_height=160,
-                        lit_box=(0., 0., 1., 1.), face_directions=(face,))
-                for a in self.analyses]
-        head = cards.shot_head_tops(full)[0][1] * PORTRAIT.height
-        _, _, records = cards.plan_keyword_cards(self.states, self.plans, PORTRAIT, full, self.style, HORIZON)
-        top, bottom = records[0]["card"][1], records[0]["card"][3]
-        self.assertLessEqual(bottom - head, .25 * (bottom - top) + 2)
-        self.assertLess(top, .06 * PORTRAIT.height)
+        hanging = None
+        for head_top, columns in ((.5, (30, 60)), (.16, (20, 70)), (.14, (30, 60))):
+            person = np.zeros((160, 90), dtype=np.uint8)
+            person[int(head_top * 160):, slice(*columns)] = 255
+            full = [replace(a, person_map=person, foreground_map=person, map_width=90, map_height=160,
+                            lit_box=(0., 0., 1., 1.), face_directions=(face,))
+                    for a in self.analyses]
+            head = cards.shot_head_tops(full)[0][1] * PORTRAIT.height
+            _, _, records = cards.plan_keyword_cards(self.states, self.plans, PORTRAIT, full, self.style, HORIZON)
+            top, bottom = records[0]["card"][1], records[0]["card"][3]
+            if head_top == .5:  # nothing in the way: where Horizon hangs them, 8% down
+                hanging = records[0]["card"]
+                self.assertGreater(top, .07 * PORTRAIT.height)
+                continue
+            self.assertNotEqual(records[0]["card"], hanging)
+            self.assertLessEqual(bottom - head, .25 * (bottom - top) + 3)
+            self.assertGreaterEqual(top, .03 * PORTRAIT.height - 2)
 
 
 BILLBOARD = cards.BILLBOARD

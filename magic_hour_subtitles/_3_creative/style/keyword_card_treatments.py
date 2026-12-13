@@ -291,6 +291,12 @@ class AdaptiveCards:
     # fixed anchor; a ratio puts the card's top that high instead, so the head
     # covers only the card's lower part (Skyline, founder 2026-11-28).
     crowded_top_ratio: float | None = None
+    # Portrait, when two lines do not fit above the head: the shot's cards keep
+    # the layout's own anchor while the speaker cuts little of them there, else
+    # they rest on the head, never above ``crowded_top_ratio`` (Skyline, Rahul
+    # 2026-12-14: pinned to the top whoever the speaker was looked odd).
+    # False: ``crowded_top_ratio`` is where they go.
+    follows_speaker: bool = False
     # False: landscape keeps the layout's fixed full-width line (Skyline:
     # Rahul 2026-11-30 kept its big landscape words over lanes beside people).
     landscape: bool = True
@@ -634,7 +640,7 @@ SKYLINE = BackgroundCardStyle(
     # room, a card top 11% down (the lead-in's 7% tall Kalam letters, glow and
     # 1.7% gap fit above). Landscape keeps the full-width line (Rahul
     # 2026-11-30: lanes beside the person halved the words).
-    adaptive=AdaptiveCards(crowded_top_ratio=.11, landscape=False))
+    adaptive=AdaptiveCards(crowded_top_ratio=.11, landscape=False, follows_speaker=True))
 
 # Blaze: a creator-academy promo (720x1280, Rahul's founder reference
 # 2026-12-03), measured on its opening shot. The reference is set in Sofia
@@ -1816,12 +1822,52 @@ def _portrait_card(text, video, card: BackgroundCardStyle, head_top: float | Non
                    card=(x0 - pad, top, x1 + pad, top + height))
 
 
+# A word the person hides more than this share of is cut too much to stay put.
+CLEAR_WORD_COVER = .2
+
+
+def _reads_in_place(placed, video, analyses, card: BackgroundCardStyle) -> bool:
+    """Whether the speaker leaves every word of a shot's ``placed`` cards
+    ((choice, geometry) pairs) nearly whole where it is."""
+    return all(_word_cover(text, slot, choice.start, choice.end, geometry, video, analyses, card) <= CLEAR_WORD_COVER
+               for choice, geometry in placed for text, slot in geometry.words)
+
+
+def _cards_by_speaker(choices, video, analyses, card: BackgroundCardStyle) -> dict[int, CardGeometry]:
+    """id(choice) -> its place in a portrait shot whose speaker leaves no room
+    for two lines above the head (``AdaptiveCards.follows_speaker``): the
+    layout's own anchor, or one bottom line per shot on the head."""
+    import numpy as np
+    layout, adaptive = card.layout, card.adaptive
+    tops = shot_head_tops(analyses)
+    two_lines = layout.top_margin_ratio + 2.3 * CROWDED_MIN_SHARE * layout.portrait_max_height_ratio
+    shots: dict[int, list] = {}
+    for choice in choices:
+        shots.setdefault(_shot_at(choice.start, analyses), []).append(choice)
+    result = {}
+    for members in shots.values():
+        head = _head_top_at(members[0].start, tops)
+        if head is None or head >= two_lines:
+            continue
+        placed = [(choice, fit_card(choice.text, video, card)) for choice in members]
+        if not _reads_in_place(placed, video, analyses, card):
+            heights = [geometry.card[3] - geometry.card[1] for _, geometry in placed]
+            rest = round(head * video.height + adaptive.portrait_tuck_share * float(np.median(heights)))
+            highest = round(adaptive.crowded_top_ratio * video.height)
+            placed = [(choice, _moved(geometry, 0, max(highest, rest - height) - geometry.card[1]))
+                      for (choice, geometry), height in zip(placed, heights)]
+        result.update({id(choice): geometry for choice, geometry in placed})
+    return result
+
+
 def _adapted_cards(choices, video, analyses, card: BackgroundCardStyle):
     """(cards, place(choice, head top) -> geometry, side per card)."""
     adaptive = card.adaptive
     analyses = sorted(analyses, key=lambda a: a.timestamp)
     if video.height > video.width:
-        return choices, (lambda choice, head_top: _portrait_card(choice.text, video, card, head_top)), {}
+        followed = _cards_by_speaker(choices, video, analyses, card) if adaptive.follows_speaker else {}
+        return choices, (lambda choice, head_top: followed.get(id(choice))
+                         or _portrait_card(choice.text, video, card, head_top)), {}
     choices = _split_at_cuts(choices, analyses)
     lanes = _card_lanes(choices, video, analyses, card)
     sizes: dict[int, int] = {}
@@ -2429,7 +2475,7 @@ def plan_keyword_cards(states, plans, video, analyses, style, card: BackgroundCa
             record["beat_score"] = choice.score
         records.append(record)
     chins = shot_chin_lines(analyses)
-    cards = _big_words_above_heads(cards, tops, chins, video, card)
+    cards = _big_words_above_heads(cards, tops, chins, video, card, analyses)
     for record, (_choice, geometry, _behind) in zip(records, cards):
         record["card"], record["font_px"] = list(geometry.card), geometry.font_px
     if card.poster is not None:
@@ -2590,12 +2636,14 @@ OVER_PERSON_SHADOW_ALPHA = 170
 OVER_PERSON_SHADOW_BLUR_EM = .12
 
 
-def _big_words_above_heads(cards, tops, chins, video, card: BackgroundCardStyle):
-    """Full-frame portrait shots with a face: big words fitted above the head.
+def _big_words_above_heads(cards, tops, chins, video, card: BackgroundCardStyle, analyses=()):
+    """Full-frame portrait shots with a face: big words placed by the speaker.
 
-    Like Billboard and Skyline with a high head, the big words go to the top
-    edge and only their bottom ``ABOVE_HEAD_TUCK_SHARE`` may pass behind the
-    head; they shrink just enough for that, never grow. Other cards unchanged.
+    A shot whose speaker cuts little of them keeps its big words where they
+    hang. Otherwise they share one baseline on the head, as high as
+    ``ABOVE_HEAD_TOP_RATIO`` where that needs it, and shrink just enough that
+    only their bottom ``ABOVE_HEAD_TUCK_SHARE`` may pass behind the head; they
+    never grow. Other cards unchanged.
     """
     from bisect import bisect_right
     from magic_hour_subtitles._3_creative.typography.typography import measure_text
@@ -2605,8 +2653,15 @@ def _big_words_above_heads(cards, tops, chins, video, card: BackgroundCardStyle)
     path = card_font_path(card)
     ascender = -measure_text(path, 1000, "l", card.tracking_em).bbox[1] / 1000
     descender = measure_text(path, 1000, "p", card.tracking_em).bbox[3] / 1000
+    shots: dict[int, list] = {}
+    for choice, geometry, _ in cards:
+        shots.setdefault(bisect_right(starts, choice.start), []).append((choice, geometry))
+    in_place = {shot for shot, placed in shots.items() if analyses and _reads_in_place(placed, video, analyses, card)}
     result = []
     for choice, geometry, behind in cards:
+        if bisect_right(starts, choice.start) in in_place:
+            result.append((choice, geometry, behind))
+            continue
         head = tops[max(0, bisect_right(starts, choice.start) - 1)][1] if tops else None
         chin = chins[max(0, bisect_right(chin_starts, choice.start) - 1)][1] if chins else None
         if head is None or chin is None or not geometry.words or not _full_frame_portrait(geometry, video):
@@ -2623,7 +2678,7 @@ def _big_words_above_heads(cards, tops, chins, video, card: BackgroundCardStyle)
         runs, bbox = _card_line(path, size, choice.text, card.tracking_em, layout.word_space_em)
         left, _ = layout.column(video)
         x0 = round(video.width * left)
-        baseline = round(top + ascender * size)
+        baseline = max(round(top + ascender * size), round(head * video.height))
         words = tuple((word, _word_slot(x0 - bbox[0], x, run)) for word, run, x in runs)
         box = (x0, round(baseline + bbox[1]), x0 + round(bbox[2] - bbox[0]), round(baseline + bbox[3]))
         result.append((choice, replace(geometry, font_px=size, words=words, baseline=baseline, card=box,

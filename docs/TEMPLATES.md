@@ -18,8 +18,8 @@ language model designs captions. See
 | `pastor` | Passion One Black headlines on about one block in three, in the character/scene accent with yellow fallback, over white support; spoken-onset fades | Final: revision 9 (2026-11-29) makes the support words 1.25x larger, keeps every headline at least 1.3x its support without dropping highlights and wraps support before shrinking it; revision 8 (2026-11-25) steadies lower captions, keeps them off faces and stops headlines flashing; revision 7 sets headlines in Passion One Black (OFL) in place of the unlicensed Gill Sans (2026-11-13) on revision 6, which keeps one home position across cuts (founder 2026-11-11) on revision 5 (2026-10-30) with Sara's character/scene accents (2026-10-31) |
 | `overdrive` | Motorbike POV edit recreation: one Druk Wide capital word at a time, difference-blended with no shadow, hard cuts; intense words fill the frame in translucent red Anton capitals | Final: revision 2 (founder and Rahul 2026-11-28) makes words 1.5x, keeps silver for the whole video unless it fails on most words (then translucent white throughout) and makes every giant word red, on revision 1 (2026-11-03; Druk Wide license pending), accepted after review on four new clips (2026-11-04); revision 3 (2026-12-05) exports on the source frame rate (no repeated frames on 23.98 sources) |
 | `billboard` | VEED lime card recreation: every caption on one-word lime cards behind the speaker, shown with no wipe, placed opposite them with one lane and size per shot, no subtitle line. Look `classic`: the original one- or two-word head-anchored cards, also shown with no wipe | Final: revision 4 one word per card, no wipe (founder review 2026-11-11), on revision 3's person-aware placement; revision 5 (2026-11-15) removes the wipe from `classic` too; revision 6 (founder review 2026-11-17) holds lane and size per shot instead of per block; revision 7 (2026-11-30) starts portrait cards near the top when the head leaves no room above it; `classic` was the Billboard Classic draft template until 2026-11-12; revision 8 (2026-12-05) exports on the source frame rate (no repeated frames on 23.98 sources) |
-| `skyline` | VEED lime words recreation: each block's last word(s) in huge lime capitals behind the speaker, rising out from behind their head, under small white handwritten lead-in words; no card | Final for action/B-roll footage (founder, 2026-11-05); revision 3 makes the big words much bigger (founder 2026-11-11); revision 4 (2026-11-30) takes bigger glowing white lead-ins and, in portrait, Billboard's placement above the head; not yet fit for clips with on-screen slides or graphics, which its words can cover; revision 5 (2026-12-05) exports on the source frame rate (no repeated frames on 23.98 sources) |
-| `horizon` | VEED pale-yellow serif recreation: each group's first word or two in big Gloock hanging from the picture's top edge (into the letterbox bar above it) behind the people in the shot, the rest in small Gloock centred under the picture (on full-frame portrait, revision 2: with a face, big words fitted above the head and the small line just below the chin) | Final (Rahul's lineup, 2026-11-06); revision 2 (2026-11-29) keeps full-frame portrait captions in one place; revision 3 (2026-12-05) exports on the source frame rate (no repeated frames on 23.98 sources) |
+| `skyline` | VEED lime words recreation: each block's last word(s) in huge lime capitals behind the speaker, rising out from behind their head, under small white handwritten lead-in words; no card | Final for action/B-roll footage (founder, 2026-11-05); revision 3 makes the big words much bigger (founder 2026-11-11); revision 4 (2026-11-30) takes bigger glowing white lead-ins and, in portrait, Billboard's placement above the head; not yet fit for clips with on-screen slides or graphics, which its words can cover; revision 5 (2026-12-05) exports on the source frame rate (no repeated frames on 23.98 sources); revision 6 (2026-12-14) places portrait words by the speaker instead of always near the top |
+| `horizon` | VEED pale-yellow serif recreation: each group's first word or two in big Gloock hanging from the picture's top edge (into the letterbox bar above it) behind the people in the shot, the rest in small Gloock centred under the picture (on full-frame portrait, revision 2: with a face, big words fitted above the head and the small line just below the chin) | Final (Rahul's lineup, 2026-11-06); revision 2 (2026-11-29) keeps full-frame portrait captions in one place; revision 3 (2026-12-05) exports on the source frame rate (no repeated frames on 23.98 sources); revision 4 (2026-12-14) places full-frame portrait words by the speaker instead of always at the top |
 | `swatch` | Original design: ransom-note letters, each cut from a different magazine (mixed faces, cases and paper scraps), centred rows beside the face | Final: revision 3 (founder 2026-11-28) keeps only the magazine look, makes landscape letters 1.5x, brings rows closer and spaces letters slightly, on revision 2 ransom-note letters (founder 2026-11-11; Rahul picked the "magazine" mockup) |
 | `caret` | VEED typing recreation: Bricolage Grotesque at 6.25% portrait / 10.05% landscape, placed beside the face like Sara, typing on letter by letter with no bar (revision 2), word weights alternating | Final (Rahul, 2026-11-10); revision 2 removes VEED's moving bar (founder 2026-11-11: too distracting); revision 3 (2026-11-29) takes Sara's brighter fallback gold and larger text |
 | `spotlight` | Karaoke pill: up to three Montserrat ExtraBold capitals beside the speaker's face, the whole block shown with a pill behind the spoken word, in the speaker's or shot's colour (violet fallback) | Final (Rahul, 2026-11-14); revision 2 (2026-11-15) wraps rows inside the portrait inset and raises landscape text; revision 3 (2026-11-26) holds one position per shot and colours the pill; revision 4 (2026-11-29) makes the text 1.25x larger |
@@ -1355,10 +1355,15 @@ Billboard: `SKYLINE` is another `BackgroundCardStyle`; preset
   only (`landscape=False`): landscape keeps revision 3's big full-width line,
   because lanes beside the person (tried 2026-11-30) halved the words and
   Rahul kept them big. Portrait: up to two lines above the head with 12% of
-  the card behind it; when the head
-  leaves no room above it, the card starts 11% down (`crowded_top_ratio`,
-  room for the lead-in), so the head cuts only its lower part. Before, the
-  words sat at a fixed 18.9% across the face.
+  the card behind it. Before, the words sat at a fixed 18.9% across the face.
+  Revision 6 (Rahul 2026-12-14: pinned to the top whoever the speaker was
+  looked odd): where two lines do not fit above the head, the place is chosen
+  once per shot (`AdaptiveCards.follows_speaker`). The words keep their own
+  place, 18.9% down, when the speaker hides at most 20% of every big word
+  there (`CLEAR_WORD_COVER`). Otherwise they share one bottom line on the
+  head, and only a word too tall for that, or a head near the top of the
+  frame, starts at the highest place, 11% down (`crowded_top_ratio`, room for
+  the lead-in), where the head cuts its lower part.
 - Entry (`settle`, 2026-11-04, as VEED): each big word appears at its own
   onset 0.1 em above its place (about 2% of the frame height in portrait) and
   drops into place over 0.2 s with a cubic ease-out, fading in linearly until
@@ -1570,9 +1575,11 @@ To reproduce the reference, letterbox the source the same way (ffmpeg
   words instead, its ascenders 0.3 em of the small size below the big ink
   (`_under_big_words`); a group with no big words takes the big words' top
   position. Decided per shot (Rahul 2026-12-01): with a face in the shot,
-  the big words go up like Billboard's and Skyline's above a high head (top
-  at 3% of the height, shrunk only as much as needed so at most a quarter of
-  their ink passes behind the head), and the small line goes just below the
+  the big words go by the speaker (revision 4, Rahul 2026-12-14): they stay
+  where they hang when the speaker hides at most 20% of every one of the
+  shot's big words there, else they share one baseline on the head, up to 3%
+  from the top for a high head, shrunk only as much as needed so at most a
+  quarter of their ink passes behind it; the small line goes just below the
   chin (the shot's median face bottom plus 0.3 em) with a soft dark halo,
   never on the face; with no face, just under the big words when every
   group's line there clears the person's head, otherwise the
