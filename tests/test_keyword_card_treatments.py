@@ -892,7 +892,9 @@ class HorizonTests(unittest.TestCase):
         from magic_hour_subtitles.core.models import FaceDirectionEvidence
         face = FaceDirectionEvidence((.4, .1, .6, .3), "front", .95)
         hanging = None
-        for head_top, columns in ((.5, (30, 60)), (.16, (20, 70)), (.14, (30, 60))):
+        # Covers sit well inside the 20% and 35% limits: text measures slightly
+        # differently on Linux and Windows.
+        for head_top, columns in ((.5, (30, 60)), (.18, (20, 70)), (.14, (28, 62))):
             person = np.zeros((160, 90), dtype=np.uint8)
             person[int(head_top * 160):, slice(*columns)] = 255
             full = [replace(a, person_map=person, foreground_map=person, map_width=90, map_height=160,
