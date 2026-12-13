@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from magic_hour_subtitles._3_creative.motion import footage_moves as moves
 from magic_hour_subtitles._3_creative.style.keyword_card_treatments import LUXE
 from magic_hour_subtitles._5_render import footage_edit
@@ -54,6 +56,15 @@ def test_filters_do_not_multiply_with_the_cuts(tmp_path):
     run_ffmpeg("-y", "-f", "lavfi", "-i", "testsrc=size=64x96:rate=30:duration=1", "-filter_complex", graph,
                "-map", "[v]", "-pix_fmt", "yuv420p", str(output))
     assert abs(get_video_info(output).duration - 1.) < .05
+
+
+@pytest.mark.parametrize("version, option", [
+    ("4.4.2-0ubuntu0.22.04.1", "-filter_complex_script"), ("6.1.1-3ubuntu5", "-filter_complex_script"),
+    ("7.1-essentials_build-www.gyan.dev", "-/filter_complex"), ("n9.0.2-17-g2a571b6068-20260930", "-/filter_complex"),
+    ("N-118193-g5f38c82536", "-/filter_complex")])
+def test_a_long_filter_graph_uses_the_option_the_ffmpeg_build_has(version, option):
+    from magic_hour_subtitles._0_media.ffmpeg import _graph_file_option
+    assert _graph_file_option(version) == option
 
 
 def test_edited_frames_keep_their_size_and_clock(tmp_path):

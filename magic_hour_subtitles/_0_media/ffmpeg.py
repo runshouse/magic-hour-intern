@@ -247,6 +247,14 @@ def lacks_audio_stream(media_path: str | Path) -> bool:
 MAX_INLINE_FILTER_GRAPH = 8000
 
 
+def _graph_file_option(version: str) -> str:
+    """The option that reads a filter graph from a file: FFmpeg 7 added
+    ``-/filter_complex`` and FFmpeg 9 no longer has ``-filter_complex_script``.
+    A build with no release number (``N-12345-g...``) is taken as recent."""
+    release = re.match(r"n?(\d+)\.", version)
+    return "-filter_complex_script" if release and int(release.group(1)) < 7 else "-/filter_complex"
+
+
 def run_ffmpeg(*args: str) -> subprocess.CompletedProcess:
     """Run an arbitrary FFmpeg command, raising on failure."""
     exe = get_ffmpeg_exe()
@@ -256,7 +264,8 @@ def run_ffmpeg(*args: str) -> subprocess.CompletedProcess:
     with tempfile.TemporaryDirectory(prefix="filter_graph_", dir=os.environ.get("MAGIC_HOUR_TMP_DIR")) as folder:
         script = Path(folder) / "graph.txt"
         script.write_text(args[graph], encoding="utf-8")
-        return _run(exe, *args[:graph - 1], "-filter_complex_script", str(script), *args[graph + 1:])
+        return _run(exe, *args[:graph - 1], _graph_file_option(get_ffmpeg_version()), str(script),
+                    *args[graph + 1:])
 
 
 # ------------------------------------------------------------------
