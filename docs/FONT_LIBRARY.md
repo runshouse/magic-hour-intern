@@ -1,6 +1,6 @@
 # Bundled font library
 
-The font registry contains 234 file-backed faces (216 catalogued files) and 15
+The font registry contains 235 file-backed faces (217 catalogued files) and 15
 compatibility aliases. `catalog.json` lists 37 families, one folder each. Twelve
 families that only the retired AI caption planner could choose were removed on
 2026-11-14 (Alex Brush, Audiowide, Bungee Inline, Chewy, Exo 2, Fredoka, Hachi
@@ -9,7 +9,7 @@ Additions after the initial library: IM Fell English Regular (OFL, Igino Marini,
 Google Fonts `google/fonts/ofl/imfellenglish`) for the Sara template; Lobster
 Regular (OFL, Pablo Impallari, from `google/fonts/ofl/lobster`), added for the retired Milo draft; Barlow
 Condensed Bold (OFL, The Barlow Project Authors, Google Fonts static v1.408 from
-`google/fonts/ofl/barlowcondensed`) for Pastor headlines; Gaegu Regular (OFL,
+`google/fonts/ofl/barlowcondensed`), one of Swatch's letter faces and a font users may pick; Gaegu Regular (OFL,
 The Gaegu Project Authors / JIKJI SOFT, from `google/fonts/ofl/gaegu`, 3.1 MB
 because it carries Hangul), the Skyline lead-in until Skyline revision 4
 (2026-11-30) moved to the bundled Kalam Bold (registry key `caveat_bold`) and

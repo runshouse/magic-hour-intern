@@ -231,8 +231,8 @@ render).
   (catalog and status in [TEMPLATES.md](TEMPLATES.md)). Each template seals
   its current revision (`revision` in `api.template_catalog()`); Sara's color
   attribution was accepted on 2026-10-29 at revision 5. Existing plans retain their sealed revision.
-  Billboard (both looks), Skyline, Horizon, Eclipse and Blaze draw type behind people, so a
-  worker offering them needs the `person-matte` extra and the local SAM 2.1 and BiRefNet weights;
+  Billboard (both looks), Skyline, Horizon, Blaze, Eclipse and Luxe draw type behind people
+  (`needs_person_matte` in the catalog), so a worker offering them needs the `person-matte` extra and the local SAM 2.1 and BiRefNet weights;
   without them the export fails. Expect them to take several times longer than the other templates.
 - **Template variant:** `template_variant` (`--template-variant`) picks one of a
   template's named looks (`CaptionTemplateSpec.variants`); None uses its
@@ -285,6 +285,14 @@ color thresholds and remaining acceptance limits.
   export must be composited by this package, not delivered as a caption
   overlay; plans from the retired Milo draft saved before 2026-10-21 also
   replay with their sealed difference-blended anchors.
+- **Templates tied to the footage:** two more templates cannot be delivered as a
+  reusable caption overlay. Luxe edits the footage itself on its cuts: a flash
+  lifts the picture under the captions, and a whip blurs the finished frame,
+  captions included. Its gold and magenta, and Blaze's red, take each pixel's
+  colour from the footage under it in that frame. Deliver the finished MP4. The
+  sealed plan holds the edit (compositor `footage_edit`) and the colour rules
+  (in `headline_blocks`), so a replay on the same source repeats both
+  ([architecture](ARCHITECTURE.md#plan-authority-and-replay)).
 
 ### Errors and progress
 
@@ -400,6 +408,9 @@ The engine sets no maximum video length of its own. A request can carry
 any model work, so HQ can cap length per template or per plan. Without it,
 `timeout_seconds` is the only guard.
 
+There is no minimum video size: text is sized from the frame and shrinks to
+fit it. Below a shorter side of about 240 px it is too small to read well.
+
 Leave `timeout_seconds` null (the default) and the API sizes the limit from the
 video: 30 s per second of video at 1080p30, multiplied by the extra pixels per
 second above that (4 times for 2160x3840 at 30 fps), and never under 7,200 s
@@ -462,7 +473,7 @@ download is never installed. Where each weight lives:
 | `wav2vec2-base-960h` | word timing | every render | Apache-2.0 | Hugging Face cache |
 | `all-MiniLM-L6-v2` | content classification | every render | Apache-2.0 | Hugging Face cache |
 | `yolo11n-seg` | people and faces | every render | AGPL-3.0 | models folder |
-| `clip-vit-base-patch32` | who is on screen | character colours (Sara, Redline, Pastor) | MIT | Hugging Face cache |
+| `clip-vit-base-patch32` | who is on screen | character colours (Sara, Redline, Pastor, Spotlight) | MIT | Hugging Face cache |
 | `wespeaker-resnet34` | who is speaking | character colours | CC-BY-4.0 | models folder |
 | `birefnet-matting` | subject and person edges | behind-the-speaker templates, Ezra | MIT | models folder |
 | `sam2.1-hiera-tiny` | person tracking | behind-the-speaker templates | Apache-2.0 | models folder |
@@ -471,7 +482,7 @@ The Hugging Face cache is `HF_HOME`; the models folder is
 `MAGIC_HOUR_MODELS_DIR` (default `assets/models`). Notes:
 
 - Some models degrade a template instead of failing it: without CLIP or
-  WeSpeaker, Sara, Redline and Pastor render with fewer colours; without
+  WeSpeaker, Sara, Redline, Pastor and Spotlight render with fewer colours; without
   BiRefNet, Ezra places around faces only. Each logs a warning. `check`
   lists such templates as `degraded`, and as `unavailable` when a model, the
   `sam2`/`onnxruntime`/`timm` package or a font is missing.
