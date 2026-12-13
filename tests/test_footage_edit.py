@@ -58,6 +58,18 @@ def test_filters_do_not_multiply_with_the_cuts(tmp_path):
     assert abs(get_video_info(output).duration - 1.) < .05
 
 
+def test_the_timing_of_many_cuts_stays_within_ffmpegs_expression_depth():
+    """FFmpeg 9 allows 100 levels; "a+b+c..." is one level per term."""
+    import ast
+
+    def depth(node):
+        return 1 + max((depth(child) for child in ast.iter_child_nodes(node) if isinstance(child, ast.expr)), default=0)
+    edit = {"whips": (), "flashes": tuple((float(i), .2, .5) for i in range(3000))}
+    for text in footage_edit.flash_filters(edit, 30.):
+        enable = text.split("enable='")[1].rstrip("'")
+        assert enable.count("between") >= 2999 and depth(ast.parse(enable, mode="eval").body) < 50
+
+
 @pytest.mark.parametrize("version, option", [
     ("4.4.2-0ubuntu0.22.04.1", "-filter_complex_script"), ("6.1.1-3ubuntu5", "-filter_complex_script"),
     ("7.1-essentials_build-www.gyan.dev", "-/filter_complex"), ("n9.0.2-17-g2a571b6068-20260930", "-/filter_complex"),

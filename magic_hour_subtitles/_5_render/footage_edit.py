@@ -19,9 +19,18 @@ def _windows(cut: float, seconds_before: float, seconds_after: float, fps):
             yield k, f"between(t,{max(0., start):.6f},{start + frame - 1e-4:.6f})"
 
 
+def _any_of(times: list[str]) -> str:
+    """The sum of ``times``, grouped in halves: FFmpeg 9 refuses an expression
+    over 100 levels deep, and a plain sum is one level per term."""
+    if len(times) <= 16:
+        return "+".join(times)
+    half = len(times) // 2
+    return f"({_any_of(times[:half])})+({_any_of(times[half:])})"
+
+
 def _timed(windows: dict[str, list[str]]) -> list[str]:
     """Each filter switched on in all of its windows."""
-    return [f"{name}:enable='{'+'.join(times)}'" for name, times in windows.items()]
+    return [f"{name}:enable='{_any_of(times)}'" for name, times in windows.items()]
 
 
 def flash_filters(edit: dict | None, fps) -> list[str]:
