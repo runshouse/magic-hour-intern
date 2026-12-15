@@ -2037,9 +2037,12 @@ def _opening_accent(opener, lock: LockupLayout, cuts, holds: bool = True):
     return later[-1] if later else None
 
 
-def pick_lockups(plans, states, card: BackgroundCardStyle, analyses) -> list[CardChoice]:
+def pick_lockups(plans, states, card: BackgroundCardStyle, analyses, opener_in_front=False) -> list[CardChoice]:
     """Luxe's lock-ups (``LockupLayout``): picked phrases, each a card of small
-    words over one big word, spanning the caption blocks of its words."""
+    words over one big word, spanning the caption blocks of its words.
+
+    ``opener_in_front``: the opener is an ordinary chest lock-up, for a head
+    that would hide it (``_opener_is_lost``)."""
     from bisect import bisect_left, bisect_right
     lock = card.lockup
     starts = [plan.caption.start for plan in plans] + [float("inf")]
@@ -2093,6 +2096,7 @@ def pick_lockups(plans, states, card: BackgroundCardStyle, analyses) -> list[Car
     accent = None  # (caption index, word) of the opener's magenta accent
     if opener is not None:
         chosen.append(opener)
+    if opener is not None and not opener_in_front:
         accent = _opening_accent(opener, lock, cuts, holds=_head_top_at(opener[1][0][1].start, faces) is not None)
     for score, group, small, sentence in sorted(candidates, key=lambda c: (-c[0], c[1][0][1].start)):
         start = group[0][1].start
@@ -2115,12 +2119,13 @@ def pick_lockups(plans, states, card: BackgroundCardStyle, analyses) -> list[Car
         talk_after = [w for _, w in sentence[sentence.index(group[-1]) + 1:]]
         stacked = start < head_until - 1e-6
         letters = sum(ch.isalnum() for _, w in bigs for ch in w.text)
-        opening = opener is not None and number == 0
+        first = opener is not None and number == 0
+        opening = first and not opener_in_front
         if opening:  # the opener builds piece by piece (the reference's "I put" / "these" / "2" / "luxury")
             big_onset = max(start, bigs[0][1].start - lock.early_seconds)
             if accent is not None and any(w is accent[1] for _, w in bigs):
                 bigs = [item for item in bigs if item[1] is not accent[1]]  # "2" of "2 luxury"
-        head = opening or (not stacked and far(start) and letters >= lock.head_lane_min_letters
+        head = opening or (not first and not stacked and far(start) and letters >= lock.head_lane_min_letters
                            and len(talk_after) >= lock.head_lane_words
                            and all(id(w) not in picked for w in talk_after[:lock.head_lane_talk_words]))
         if head:
@@ -2163,8 +2168,8 @@ def pick_lockups(plans, states, card: BackgroundCardStyle, analyses) -> list[Car
             group[0][0], _cased(text, card), start, end, tuple(big_onset for _ in bigs), leads,
             enter_from="head" if head else "chest", caption_indices=tuple(sorted(indices)),
             fill=fill, accent_fill=accent_fill,
-            slant=lock.slant_deg if opening or _leans(text, opener_word) else 0.))
-        if opening:
+            slant=lock.slant_deg if first or _leans(text, opener_word) else 0.))
+        if first:
             opener_word = _word_key(text)
     return choices
 
@@ -2279,6 +2284,57 @@ def _place_talk_word(state, style, video, faces, talk: TalkWords):
     return replace(state, rendered_words=[replace(word, scale=scale, x=round(video.width / 2), y=round(baseline))])
 
 
+# Ink two opener lines may share at ``LockupLayout.lead_line_share``, in square
+# em: the reference's "I put" / "these" share 0.026 and Leclerc's "It was" /
+# "on the" 0.029 and read; "And yes," / "I started" share 0.096 and collide.
+MAX_SHARED_LINE_INK = .035
+
+
+def _clear_line_share(lines, px: int, line_share: float) -> float:
+    """``line_share`` (of ``px``), or the least wider spacing at which the
+    letters of two right-aligned ``lines`` (``_card_line`` runs at ``px``) no
+    longer touch, when at ``line_share`` they collide."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+    if len(lines) < 2:
+        return line_share
+    masks = []
+    for runs in lines:
+        right = max(x + run.bbox[2] for _, run, x in runs)
+        image = Image.new("L", (ceil(right - min(x + run.bbox[0] for _, run, x in runs)) + 4, 4 * px))
+        draw = ImageDraw.Draw(image)
+        for _, run, x in runs:
+            run.draw(draw, (image.width - 2 - right + x, 2 * px), 255)
+        masks.append(np.asarray(image) > 127)
+    width = min(mask.shape[1] for mask in masks)
+    upper, lower = (mask[:, mask.shape[1] - width:] for mask in masks)
+
+    def shared(share):  # ink of both lines with the lower one ``share`` em under the upper
+        down = round(share * px)
+        return int((upper[down:] & lower[:len(lower) - down]).sum()) / px ** 2
+    if shared(line_share) <= MAX_SHARED_LINE_INK:
+        return line_share
+    while shared(line_share) > 0 and line_share < 1.2:
+        line_share += .02
+    return line_share
+
+
+# The opener goes behind the head only while the head hides at most this
+# share of each of its big words (Blaze's ``max_hidden_share``): past it
+# "riding" read "ing" and "start" read "st".
+OPENER_MAX_HIDDEN = .35
+
+
+def _opener_is_lost(choice: CardChoice, video, analyses, card: BackgroundCardStyle, faces, tops) -> bool:
+    """Whether the head hides too much of a head-lane opener's big word."""
+    if not analyses or choice.enter_from != "head":
+        return False
+    geometry = _lockup_geometry(choice, video, card, _head_top_at(choice.start, faces),
+                                _head_top_at(choice.start, tops))
+    return any(_word_cover(text, slot, onset, choice.end, geometry, video, analyses, card) > OPENER_MAX_HIDDEN
+               for (text, slot), onset in zip(geometry.words, choice.onsets))
+
+
 def _lockup_geometry(choice: CardChoice, video, card: BackgroundCardStyle, face,
                      head_top: float | None = None) -> CardGeometry:
     """The lock-up's big word centred in its lane (``LockupLayout``), its small
@@ -2353,7 +2409,7 @@ def _lockup_geometry(choice: CardChoice, video, card: BackgroundCardStyle, face,
                 runs, aruns, abox, widest, gap, width = lay(px, apx)
             left = video.width / 2 - width / 2
             right = left + widest  # the small lines' right edge
-            step = round(lock.lead_line_share * px)
+            step = round(_clear_line_share([run[0] for run in runs], px, lock.lead_line_share) * px)
             slots, rises, lead_top = [], [], float("inf")
             for number, (lruns, lbox) in enumerate(runs):
                 rise = step * (len(runs) - 1 - number)
@@ -2448,6 +2504,9 @@ def plan_keyword_cards(states, plans, video, analyses, style, card: BackgroundCa
     choices = (pick_lockups(plans, states, card, analyses) if card.lockup
                else pick_headlines(plans, states, card, analyses, music_beats) if card.headlines
                else choose_cards(plans, states, card, fits))
+    faces = shot_face_bands(analyses)
+    if card.lockup and choices and _opener_is_lost(choices[0], video, analyses, card, faces, tops):
+        choices = pick_lockups(plans, states, card, analyses, opener_in_front=True)
     place, sides = None, {}
     if card.adaptive is not None and (video.height > video.width or card.adaptive.landscape):
         choices, place, sides = _adapted_cards(choices, video, analyses, card)
@@ -2460,7 +2519,6 @@ def plan_keyword_cards(states, plans, video, analyses, style, card: BackgroundCa
     emptied = [replace(state, rendered_words=[], visual_style=None)
                if not picks_some or bisect_right(starts, state.start) - 1 in carded else state
                for state in states]
-    faces = shot_face_bands(analyses)
     if card.lockup is not None:  # the talk words, placed by the face
         if card.lockup.opening_head and choices and choices[0].enter_from == "head":
             opener = choices[0]

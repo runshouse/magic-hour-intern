@@ -309,7 +309,7 @@ Latest results:
 |---|---|
 | Worker acceptance, portrait and landscape clips: every template and look, plain and with every override it takes, Normal, eight invalid requests | 41 / 41 each |
 | Offline smoke renders, every template | all pass |
-| Automated tests | 2,348 pass |
+| Automated tests | 2,350 pass |
 | CreativePlan replay, five templates including four with a person matte | same frames as the first render |
 | Square video, platform preset, Normal and plain captions, SRT, supplied words, test site | render |
 | Font library | 217 files valid |

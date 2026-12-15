@@ -1975,12 +1975,18 @@ Same owner module and system as Overdrive and Blaze: `LUXE` is another
   content word of its sentence starting within 2.5 s in the same shot ("It was
   on the Baku." over "Tuesday"), which is then no lock-up of its own. The small
   words stack on two lines (the first half of them above: "I put" / "these"),
-  0.57 of their size apart, right-aligned against the accent, which is 1.09 of
+  0.57 of their size apart (further only when their letters would collide more
+  than the reference's do, "And yes," over "I started", and then just clear of
+  each other: `_clear_line_share`), right-aligned against the accent, which is 1.09 of
   the big size, overlaps the lines by 0.18 of their size and stands on the
   lower line's baseline; the block is centred. In a close-up it stands on the
   top of the person's head instead: only the lowest quarter of its x-height goes
   behind the head, and its top stays at least 3% of the height down. No talk
   word shows under the opener, so the plain caption starts once it leaves.
+  When the head would hide more than 35% of the big word there
+  (`_opener_is_lost`: "riding" read "ing" beside a head on the left), the opener
+  is an ordinary chest lock-up instead: in front, no accent, its small words on
+  one line, and the talk words go on after it. It still leans.
 - Lean (`CardChoice.slant`): the opener's big words, that word when it comes
   back as a lock-up, and a lone adverb (-ly, or "fast") are slanted, exactly the
   words the reference leans ("luxury", "exactly", "fast"). They are set in

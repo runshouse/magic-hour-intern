@@ -15,7 +15,7 @@ from magic_hour_subtitles._4_layout.layout import resolve_visual_config
 from magic_hour_subtitles._5_render.renderer import SubtitleRenderer
 from magic_hour_subtitles.core.contracts import CaptionStyleMode
 from magic_hour_subtitles.core.models import (
-    LayoutConfig, RenderedWord, StyleConfig, SubtitleState, VideoInfo, Word)
+    FaceDirectionEvidence, FrameAnalysis, LayoutConfig, RenderedWord, StyleConfig, SubtitleState, VideoInfo, Word)
 
 PORTRAIT = VideoInfo(720, 1280, 30.0, 12.0)
 LANDSCAPE = VideoInfo(1920, 1080, 30.0, 12.0)
@@ -576,3 +576,40 @@ def test_a_word_cut_off_by_a_lock_up_still_shows_for_two_frames():
     held = cards._hold_talk_words([state("out", .4, .7), state("of", .7, .735), state("", .735, 1.5)], .17,
                                   [(.735, 1.5)])
     assert [(round(s.start, 3), round(s.end, 3)) for s in held] == [(.4, .655), (.655, .735), (.735, 1.5)]
+
+
+def opener_geometry(*small):
+    choice = cards.CardChoice(0, "riding", 0., 2., onsets=(0.,), lead=tuple((t, 0.) for t in (*small, "2")),
+                              enter_from="head", fill=cards.LUXE_GOLD, accent_fill=cards.LUXE_MAGENTA)
+    return cards._lockup_geometry(choice, PORTRAIT, cards.LUXE, (.3, .36), .29)
+
+
+def test_opener_lines_open_up_only_when_their_letters_collide():
+    """Rahul 2026-12-15: "And yes," ran into "I started"; the reference's own
+    tight pairs, approved, keep their measured spacing."""
+    share = cards.LUXE.lockup.lead_line_share
+    for small in (("I", "put", "these"), ("It", "was", "on", "the")):
+        g = opener_geometry(*small)
+        assert g.lead_rises[0] == round(share * g.lead_slots[0][2])
+    g = opener_geometry("And", "yes,", "I", "started")
+    px = g.lead_slots[0][2]
+    assert 1.3 * share * px < g.lead_rises[0] < 1.1 * px
+    assert g.card[1] > 0 and g.lead_baseline - g.lead_rises[0] - px > 0  # still inside the frame
+
+
+def test_an_opener_the_head_would_hide_is_a_chest_lock_up_instead():
+    """Rahul 2026-12-15: "riding" read "ing" and "start" read "st"."""
+    def planned(columns):
+        person = np.zeros((128, 72), dtype=np.uint8)
+        person[int(.1 * 128):, slice(*columns)] = 255
+        face = FaceDirectionEvidence((.2, .12, .6, .45), "front", .9)
+        analyses = [FrameAnalysis(t / 10, t * 3, 72, 128, person, person * 0, person * 0, person, scene_cut=t == 0,
+                                  face_directions=(face,)) for t in range(40)]
+        return cards.plan_keyword_cards(one_word_states(TALK_AFTER), one_word_plans(TALK_AFTER), PORTRAIT, analyses,
+                                        style_for(), cards.LUXE)
+    (_, _, clear), (states, _, lost) = planned((34, 38)), planned((0, 45))
+    assert (clear[0]["mode"], clear[0]["lead"], clear[0]["text"]) == ("BEHIND_SUBJECT", "I put these 2", "luxury")
+    assert (lost[0]["mode"], lost[0]["lead"], lost[0]["text"]) == ("FOREGROUND", "I put these", "two luxury")
+    assert lost[0]["card"][1] > .45 * PORTRAIT.height  # under the chin
+    talk = [s for s in states if any(w.resolved_font_path is None for w in s.rendered_words)]
+    assert min(s.start for s in talk) < clear[0]["end"]  # the talk words go on after it
