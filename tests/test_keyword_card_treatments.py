@@ -620,6 +620,18 @@ class HeadAnchoredPlacementTests(unittest.TestCase):
         self.assertLessEqual(len(on_the_head), 1)  # one line for the whole shot
         self.assertTrue(all(abs(bottom - head) < .04 * PORTRAIT.height for bottom in on_the_head))
 
+    def test_a_skyline_word_said_just_before_a_cut_sits_with_the_next_shots_words(self):
+        # 2026-12-15: "MANUALLY" came in 0.13 s before a cut from a speaker to
+        # a screen recording, and stood above the recording's other words.
+        speaker, empty = person_from(.125), np.zeros((160, 90), dtype=np.uint8)
+        frames = [replace(frame(t / 10, speaker if t < 6 else empty), scene_cut=t in (0, 6)) for t in range(31)]
+        words = ["I", "started", "searching", "manually", "reading", "comments"]
+        _, _, records = cards.plan_keyword_cards([line(words, 0., 3., x=360, gap=100)], [plan(words, step=.5)],
+                                                 PORTRAIT, frames, self.style, WORDS)
+        own = round(PORTRAIT.height * WORDS.layout.portrait_anchor_ratio)
+        self.assertEqual((records[0]["start"], records[0]["end"]), (0., 2.))  # mostly after the cut at 0.6 s
+        self.assertEqual({r["card"][1] for r in records}, {own})
+
 
 class TemplatePlacedGeometryTests(unittest.TestCase):
     def test_execution_gate_checks_but_never_refits_template_placed_blocks(self):
@@ -910,6 +922,27 @@ class HorizonTests(unittest.TestCase):
             self.assertNotEqual(records[0]["card"], hanging)
             self.assertLessEqual(bottom - head, .25 * (bottom - top) + 3)
             self.assertGreaterEqual(top, .03 * PORTRAIT.height - 2)
+
+    def test_big_words_under_a_very_high_head_are_never_tiny(self):
+        # A custom font on a close-up (2026-12-15): "reason," came out as
+        # 31 px type in the corner, squeezed above a head 5% down.
+        from magic_hour_subtitles.core.models import FaceDirectionEvidence
+        face = FaceDirectionEvidence((.4, .1, .6, .3), "front", .95)
+        for head_top in (.04, .06, .08, .1):
+            for columns in ((20, 40), (28, 48), (30, 60), (40, 50)):
+                person = np.zeros((160, 90), dtype=np.uint8)
+                person[int(head_top * 160):, slice(*columns)] = 255
+                full = [replace(a, person_map=person, foreground_map=person, map_width=90, map_height=160,
+                                lit_box=(0., 0., 1., 1.), face_directions=(face,)) for a in self.analyses]
+                _, _, records = cards.plan_keyword_cards(self.states, self.plans, PORTRAIT, full, self.style, HORIZON)
+                for record in records:  # big enough, or all on the small line
+                    self.assertTrue(not record["text"] or record["font_px"] >= 120, (head_top, columns, record))
+
+    def test_words_over_a_cut_go_by_the_shot_they_are_mostly_seen_in(self):
+        shots = [(0., .1), (2., None), (4., .4)]
+        at = lambda start, end: cards._mostly_shown_in(SimpleNamespace(start=start, end=end), shots)
+        self.assertEqual([at(.5, 1.5), at(1.95, 2.6), at(1., 2.1), at(1.9, 4.1), at(3.9, 9.)], [0, 1, 0, 1, 2])
+        self.assertEqual(cards._mostly_shown_in(SimpleNamespace(start=1., end=2.), []), 0)
 
 
 BILLBOARD = cards.BILLBOARD

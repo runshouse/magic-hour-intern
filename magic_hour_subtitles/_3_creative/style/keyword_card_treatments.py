@@ -1428,15 +1428,24 @@ def _word_cover(text, slot, start, end, geometry, video, analyses, card) -> floa
     return float(np.median(shares)) if shares else 0.
 
 
-def _fits_on_top(words, end, video, analyses, card: BackgroundCardStyle, picture) -> bool:
-    """Whether big ``words`` can show fully on top: large enough, and not lost behind the person."""
+def _fits_on_top(words, end, video, analyses, card: BackgroundCardStyle, picture, tops=(), chins=()) -> bool:
+    """Whether big ``words`` can show fully on top: large enough, and not lost
+    behind the person. Under a head too high for readable words above it
+    (``_above_head_px``) they must read where they hang."""
     text = _cased(" ".join(w.text.strip() for w in words), card)
     geometry = fit_card(text, video, card, None, picture)
     if card.layout.min_font_ratio is not None and geometry.font_px < video.width * card.layout.min_font_ratio:
         return False
     if not analyses or not card.behind or card.max_word_cover is None:
         return True
-    return all(_word_cover(placed, slot, word.start, end, geometry, video, analyses, card) <= card.max_word_cover
+    most = card.max_word_cover
+    if _full_frame_portrait(geometry, video):
+        seen = _mostly_shown_at(words[0].start, end, tops)
+        head, chin = _head_top_at(seen, tops), _head_top_at(seen, chins)
+        if (head is not None and chin is not None and card.layout.min_font_ratio is not None
+                and _above_head_px(head, video, card) < video.width * card.layout.min_font_ratio):
+            most = min(most, CLEAR_WORD_COVER)
+    return all(_word_cover(placed, slot, word.start, end, geometry, video, analyses, card) <= most
                for (placed, slot), word in zip(geometry.words, words))
 
 
@@ -1515,6 +1524,12 @@ def _mostly_shown_at(start: float, end: float, shots) -> float:
              for since, until in zip([float("-inf"), *starts[1:]], [*starts[1:], float("inf")])]
     seconds, since = max(spans, default=(0., -start))
     return -since if seconds > 0 else start
+
+
+def _mostly_shown_in(choice, shots) -> int:
+    """Index in ``shots`` of the one ``choice`` is mostly seen in (``_mostly_shown_at``)."""
+    from bisect import bisect_right
+    return max(0, bisect_right([time for time, _ in shots], _mostly_shown_at(choice.start, choice.end, shots)) - 1)
 
 
 def fit_card(text, video, card: BackgroundCardStyle, head_top: float | None = None,
@@ -1854,10 +1869,10 @@ def _cards_by_speaker(choices, video, analyses, card: BackgroundCardStyle) -> di
     two_lines = layout.top_margin_ratio + 2.3 * CROWDED_MIN_SHARE * layout.portrait_max_height_ratio
     shots: dict[int, list] = {}
     for choice in choices:
-        shots.setdefault(_shot_at(choice.start, analyses), []).append(choice)
+        shots.setdefault(_mostly_shown_in(choice, tops), []).append(choice)
     result = {}
-    for members in shots.values():
-        head = _head_top_at(members[0].start, tops)
+    for shot, members in shots.items():
+        head = tops[shot][1] if tops else None
         if head is None or head >= two_lines:
             continue
         placed = [(choice, fit_card(choice.text, video, card)) for choice in members]
@@ -1876,9 +1891,12 @@ def _adapted_cards(choices, video, analyses, card: BackgroundCardStyle):
     adaptive = card.adaptive
     analyses = sorted(analyses, key=lambda a: a.timestamp)
     if video.height > video.width:
-        followed = _cards_by_speaker(choices, video, analyses, card) if adaptive.follows_speaker else {}
-        return choices, (lambda choice, head_top: followed.get(id(choice))
-                         or _portrait_card(choice.text, video, card, head_top)), {}
+        if not adaptive.follows_speaker:
+            return choices, lambda choice, head_top: _portrait_card(choice.text, video, card, head_top), {}
+        tops = shot_head_tops(analyses)
+        followed = _cards_by_speaker(choices, video, analyses, card)
+        return choices, (lambda choice, _: followed.get(id(choice)) or _portrait_card(
+            choice.text, video, card, tops[_mostly_shown_in(choice, tops)][1] if tops else None)), {}
     choices = _split_at_cuts(choices, analyses)
     lanes = _card_lanes(choices, video, analyses, card)
     sizes: dict[int, int] = {}
@@ -2421,12 +2439,12 @@ def plan_keyword_cards(states, plans, video, analyses, style, card: BackgroundCa
     ``music_beats`` (s) feed ``beat_score`` when the headlines rank by it."""
     from bisect import bisect_right
     from magic_hour_subtitles._3_creative.placement.occlusion_policy import MAX_DROPOUT_FRAMES
-    tops = shot_head_tops(analyses)
+    tops, chins = shot_head_tops(analyses), shot_chin_lines(analyses)
     picture = picture_band(analyses, video) if card.layout.picture_rise_ratio is not None else None
     fits = None
     if card.lead_in is not None and (card.lead_in.trailing or card.layout.min_font_ratio is not None):
         def fits(words, end):
-            return _fits_on_top(words, end, video, analyses, card, picture)
+            return _fits_on_top(words, end, video, analyses, card, picture, tops, chins)
     choices = (pick_lockups(plans, states, card, analyses) if card.lockup
                else pick_headlines(plans, states, card, analyses, music_beats) if card.headlines
                else choose_cards(plans, states, card, fits))
@@ -2485,7 +2503,6 @@ def plan_keyword_cards(states, plans, video, analyses, style, card: BackgroundCa
         if card.headlines and card.headlines.beat_scoring:
             record["beat_score"] = choice.score
         records.append(record)
-    chins = shot_chin_lines(analyses)
     cards = _big_words_above_heads(cards, tops, chins, video, card, analyses)
     for record, (_choice, geometry, _behind) in zip(records, cards):
         record["card"], record["font_px"] = list(geometry.card), geometry.font_px
@@ -2647,6 +2664,18 @@ OVER_PERSON_SHADOW_ALPHA = 170
 OVER_PERSON_SHADOW_BLUR_EM = .12
 
 
+def _above_head_px(head: float, video, card: BackgroundCardStyle) -> int:
+    """Largest type whose ink fits between ``ABOVE_HEAD_TOP_RATIO`` and a head
+    top (``head``, a share of the height), at most its bottom
+    ``ABOVE_HEAD_TUCK_SHARE`` behind the head."""
+    from magic_hour_subtitles._3_creative.typography.typography import measure_text
+    path = card_font_path(card)
+    ink = (measure_text(path, 1000, "p", card.tracking_em).bbox[3]
+           - measure_text(path, 1000, "l", card.tracking_em).bbox[1]) / 1000
+    room = (head * video.height - round(video.height * ABOVE_HEAD_TOP_RATIO)) / (1 - ABOVE_HEAD_TUCK_SHARE)
+    return int(room / ink)
+
+
 def _big_words_above_heads(cards, tops, chins, video, card: BackgroundCardStyle, analyses=()):
     """Full-frame portrait shots with a face: big words placed by the speaker.
 
@@ -2656,33 +2685,29 @@ def _big_words_above_heads(cards, tops, chins, video, card: BackgroundCardStyle,
     only their bottom ``ABOVE_HEAD_TUCK_SHARE`` may pass behind the head; they
     never grow. Other cards unchanged.
     """
-    from bisect import bisect_right
     from magic_hour_subtitles._3_creative.typography.typography import measure_text
     if card.lead_in is None or not card.lead_in.trailing or card.layout.picture_rise_ratio is None:
         return cards
-    starts, chin_starts = [s for s, _ in tops], [s for s, _ in chins]
     path = card_font_path(card)
     ascender = -measure_text(path, 1000, "l", card.tracking_em).bbox[1] / 1000
-    descender = measure_text(path, 1000, "p", card.tracking_em).bbox[3] / 1000
     shots: dict[int, list] = {}
     for choice, geometry, _ in cards:
-        shots.setdefault(bisect_right(starts, choice.start), []).append((choice, geometry))
+        shots.setdefault(_mostly_shown_in(choice, tops), []).append((choice, geometry))
     in_place = {shot for shot, placed in shots.items() if analyses and _reads_in_place(placed, video, analyses, card)}
     result = []
     for choice, geometry, behind in cards:
-        if bisect_right(starts, choice.start) in in_place:
+        shot = _mostly_shown_in(choice, tops)
+        if shot in in_place:
             result.append((choice, geometry, behind))
             continue
-        head = tops[max(0, bisect_right(starts, choice.start) - 1)][1] if tops else None
-        chin = chins[max(0, bisect_right(chin_starts, choice.start) - 1)][1] if chins else None
+        head = tops[shot][1] if tops else None
+        chin = chins[shot][1] if chins else None
         if head is None or chin is None or not geometry.words or not _full_frame_portrait(geometry, video):
             result.append((choice, geometry, behind))
             continue
         top = round(video.height * ABOVE_HEAD_TOP_RATIO)
-        # Ink height h with its top at ``top`` and at most a tuck share below the head.
-        room = (head * video.height - top) / (1 - ABOVE_HEAD_TUCK_SHARE)
-        size = min(geometry.font_px, int(room / (ascender + descender)))
-        if size < 8:
+        size = min(geometry.font_px, _above_head_px(head, video, card))
+        if size < max(8, video.width * (card.layout.min_font_ratio or 0)):
             result.append((choice, geometry, behind))
             continue
         layout = card.layout
@@ -2712,25 +2737,22 @@ def _small_line_baselines(cards, tops, chins, video, card: BackgroundCardStyle) 
     line there clears the person's head; otherwise the reference line under
     the picture (absent from the result).
     """
-    from bisect import bisect_right
     from magic_hour_subtitles._3_creative.typography.typography import FONT_REGISTRY, measure_text
     lead = card.lead_in
     if lead is None or not lead.trailing or video is None:
         return {}
     path = str(FONT_REGISTRY[lead.font_key].path)
-    starts = [start for start, _ in tops]
-    chin_starts = [start for start, _ in chins]
     shots: dict[int, list] = {}
     for choice, geometry, _behind in cards:
         if choice.lead and _full_frame_portrait(geometry, video):
-            shots.setdefault(max(0, bisect_right(starts, choice.start) - 1), []).append((choice, geometry))
+            shots.setdefault(_mostly_shown_in(choice, tops), []).append((choice, geometry))
     result = {}
     for shot, members in shots.items():
         head = tops[shot][1] if tops else None
         sizes = {id(c): fit_lead_in(c, g, video, card)[0][2] for c, g in members}
         px = max(sizes.values())
         ascender = -measure_text(path, px, "l", card.tracking_em).bbox[1]
-        chin = chins[max(0, bisect_right(chin_starts, members[0][0].start) - 1)][1] if chins else None
+        chin = chins[shot][1] if chins else None
         if chin is not None:
             # A face: the big words stay at the top; the small line goes just
             # below the chin (Rahul 2026-12-01), never on the face.

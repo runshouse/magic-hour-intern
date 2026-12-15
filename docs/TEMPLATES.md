@@ -1581,8 +1581,11 @@ To reproduce the reference, letterbox the source the same way (ffmpeg
   where they hang when the speaker hides at most 20% of every one of the
   shot's big words there, else they share one baseline on the head, up to 3%
   from the top for a high head, shrunk only as much as needed so at most a
-  quarter of their ink passes behind it; the small line goes just below the
-  chin (the shot's median face bottom plus 0.3 em) with a soft dark halo,
+  quarter of their ink passes behind it, never under the 120 px minimum: below
+  a head too high for that, words the speaker hides more than 20% of go to the
+  small line. A group running over a cut goes by the shot it is mostly seen in
+  (`_mostly_shown_in`, Skyline's portrait words too). The small line goes just
+  below the chin (the shot's median face bottom plus 0.3 em) with a soft dark halo,
   never on the face; with no face, just under the big words when every
   group's line there clears the person's head, otherwise the
   reference line. Letterboxed video and landscape keep the reference layout.
