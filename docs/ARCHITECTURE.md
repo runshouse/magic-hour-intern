@@ -1,7 +1,9 @@
 # Caption engine architecture
 
-`magic_hour_subtitles/pipeline.py:run_pipeline` is the production orchestrator. `magic_hour_subtitles/cli.py`,
-and `magic_hour_subtitles/__main__.py` construct configuration and call it.
+`magic_hour_subtitles/pipeline.py:run_pipeline` is the production orchestrator.
+Two entry points build its configuration: the command line (`cli.py`, started by
+`__main__.py`), which calls it in process, and the JSON API (`api.py`), which
+runs it in a separate process through `isolated.py`.
 The numbered layers define ownership; understanding and speech work may be
 interleaved as dependencies require.
 
@@ -32,9 +34,10 @@ stage functions in `magic_hour_subtitles/pipeline.py`, in this order:
 | Media and speech | `_prepare_media_and_speech` | `_0_media` metadata/audio, `_2_speech` canonical speech plan |
 | Understanding | `_understand_content`, `_resolve_caption_policy` | `_1_understanding` classification/profile; behavior, placement and template defaults |
 | Creative style | `_resolve_visual_style` | `_3_creative` normal-mode guard, presets, typography, visual style plan |
-| Layout and approval | `_plan_and_approve_layout` | segmentation, prominence, creative direction, placement (with recovery), CreativePlan compile/projection, `_4_layout` states, contrast, contextual palette, cut/readability safety, occlusion |
-| Sealing and compose | `_seal_creative_plan`, `_compose_output` | `_3_creative` plan sealing/save, `_5_render` through the sealed plan |
-| Artifacts | `_resolve_animation_policy`, `_print_resolution_summary`, `_write_artifacts` | resolution traces, SRT, occupancy and `PipelineDiagnostics` |
+| Layout and approval | `_plan_and_approve_layout` | segmentation, prominence, creative direction, placement (with recovery), CreativePlan compile/projection, `_4_layout` states, user colours, contrast, contextual palette, cut/readability safety, occlusion, then the template's own pass over the states (background cards, typing reveal, glow flash or karaoke pill) |
+| Resolution trace | `_resolve_animation_policy`, `_print_resolution_summary` | animation policy label and log output |
+| Sealing and compose | `_seal_creative_plan`, `_check_final_captions`, `_compose_output` | `_3_creative` plan sealing/save, `_4_layout` quality gate (reports, never blocks), `_5_render` through the sealed plan |
+| Artifacts | `_write_artifacts` | SRT, occupancy and `PipelineDiagnostics` |
 
 Visual analysis runs at most once, on demand (`_ensure_analysis_bundle`). The
 stages share one ordered `creative_diagnostics` dict because it is sealed into
@@ -49,13 +52,14 @@ Magic Hour HQ integration contracts and open questions are in
 
 | Boundary | Modules and responsibility |
 |---|---|
-| Media | `_0_media/ffmpeg.py`: probing, extraction, encoding helpers; `identity.py`: source fingerprints |
-| Understanding | `analysis_bundle.py`, `analysis_cache.py`, `vision.py`, `occupancy/`: shared evidence, subjects, faces, source text and forbidden regions; `subject_saliency.py`: BiRefNet subject masks for focus placement |
-| Speech | `transcription.py`, `alignment.py`, `transcript_normalizer.py`, `canonical_speech.py`, chunkers and prominence/prosody: timed words and segmentation; `prosody.py` also owns audio decoding (`decode_audio_mono`, `audio_time_offset`) and `music_beats` (bass hits of a steady music bed, for templates that rank giant words by `beat_score`); `speaker_voices.py`: local voice-cluster `speaker_id` labels (templates with `character_colors`); `speech_cache.py`: the stored final speech plan a restyle of the same video reuses. The pipeline run decodes the soundtrack once (`_PipelineRun.mono_audio`) and computes music beats at most once (`music_beat_times`) for any consumer |
-| Creative | `planning/caption_analysis.py`, `style/template_registry.py`, `style/template_adaptation.py`, `placement/`, `palette/` (incl. `scene_accent.py` per-shot accents and `character_colors.py` on-screen characters with one color each, CLIP from the local cache), `motion/`: semantic/design decisions and policy safety |
+| Entry points | `cli.py`, `__main__.py`: command line; `api.py`: versioned JSON requests, results and template catalog; `isolated.py`: one job per process with a hard timeout and cancellation; `provisioning.py`: model weights manifest, download and worker check ([integration](INTEGRATION.md)) |
+| Media | `_0_media/ffmpeg.py`: probing, extraction, encoding helpers; `frames.py`: upright frame decoding; `identity.py`: source fingerprints |
+| Understanding | `analysis_bundle.py`, `analysis_cache.py`, `vision.py`, `occupancy/`: shared evidence, subjects, faces, source text and forbidden regions; `content_classification.py`, `content_profile.py`, `semantic_genre.py`, `visual_genre.py`, `chromatic_profile.py`: what the video is about and its colours; `subject_saliency.py`: BiRefNet subject masks for focus placement; `person_matte.py`: the full-resolution person cut-out of the behind-the-person templates and its cache |
+| Speech | `transcription.py`, `alignment.py`, `transcript_normalizer.py`, `canonical_speech.py`, `acronyms.py`, `censor_beeps.py`, chunkers and prominence/prosody: timed words and segmentation; `prosody.py` also owns audio decoding (`decode_audio_mono`, `audio_time_offset`) and `music_beats` (bass hits of a steady music bed, for templates that rank giant words by `beat_score`); `speaker_voices.py`: local voice-cluster `speaker_id` labels (templates with `character_colors`); `speech_cache.py`: the stored final speech plan a restyle of the same video reuses. The pipeline run decodes the soundtrack once (`_PipelineRun.mono_audio`) and computes music beats at most once (`music_beat_times`) for any consumer |
+| Creative | `planning/caption_analysis.py`, `style/template_registry.py`, `style/template_adaptation.py`, `placement/`, `palette/` (incl. `scene_accent.py` per-shot accents and `character_colors.py` on-screen characters with one color each, CLIP from the local cache), `motion/` (keyframe motion; `footage_moves.py` plans edits to the footage on its cuts), `semantics/`, `typography/`: semantic/design decisions and policy safety |
 | Plan | `creative_plan.py`, `planning/creative_plan_compiler.py`, `creative_plan_io.py`: canonical decision contract, projection, sealing, save/load |
 | Layout | `layout.py` (`LayoutEngine` construction, public API, fitting, execution approval and the measured bottom safe-margin pass `enforce_bottom_safe_margin`) composes `caption_states.py` (`CaptionStateBuilder`: timed state, reveal-interval and pagination building) and `caption_geometry.py` (`CaptionGeometry`: measurement, line composition, positioning, containment, `resolve_word_scale`); `geometry.py` (spatial primitives, `is_portrait`), `text_measurement.py`, `keyframe_sampling.py`, `contrast_adapter.py`, `temporal.py` |
-| Render | `renderer.py`, `compositor.py`, `export.py`: deterministic rasterization, compositing, encoding and validation; every final export is H.264 High yuv420p with `+faststart`, probed after encoding |
+| Render | `renderer.py`, `compositor.py`, `footage_edit.py` (a sealed footage edit as timed FFmpeg filters), `export.py`: deterministic rasterization, compositing, encoding and validation; every final export is H.264 High yuv420p with `+faststart`, probed after encoding |
 | Shared | `core/models.py`, `core/contracts.py`, `core/caption_rows.py`: shared data and row grammar |
 | Orchestration | `pipeline.py` (stages) and `pipeline_support.py` (diagnostics printing, SRT export, coverage validation, GPU cleanup) |
 
@@ -66,7 +70,9 @@ Creative `style/` module map:
 | `template_registry.py` | Template identities, status lists and every per-template setting ([reusable settings](TEMPLATES.md#reusable-template-settings)) |
 | `caption_style_presets.py` | Font, color, shadow/glow and readability-device primitives per preset |
 | `template_adaptation.py` | Applying a template's settings to style, layout and caption plans |
-| `*_treatments.py` | One text grammar each (Redline kinetic, Pastor stressed headline, Ezra isolated word, Glow script word, Sara balanced rows, behind-the-person background cards) |
+| `*_treatments.py` | One text grammar each: `redline`, `stressed_headline` (Pastor), `isolated_word` (Ezra), `script_word` (Glow Script), `hush`, `balanced_row` (Sara, Swatch, Caret, Spotlight), `keyword_card` (background cards: Billboard, Skyline, Horizon, Blaze, Eclipse, Overdrive, Luxe) |
+| `typing_reveal.py`, `karaoke_pill.py` | Caret's letter-by-letter typing; Spotlight's pill behind the spoken word |
+| `caption_overrides.py` | User fonts, colours and border, and which controls each template allows |
 | `readability.py`, `visual_style_plan.py` | Bounded readability support and the video-wide visual style plan |
 | `platform_presets.py` | TikTok/Reels/Shorts platform defaults and safe areas |
 | `renderer_style_defaults.py` | Default style definitions per renderer mode (dynamic, editorial, polished) and caption-behavior defaults |
@@ -305,7 +311,7 @@ preceding known speaker, and a subsequent different known speaker starts a
 new utterance. `chunking_rules.has_speaker_change` keeps micro-caption merges,
 flash guards and phrase repairs from mixing known speakers; word text and
 clocks remain unchanged. This applies to supplied labels and local voice labels.
-Redline and Sara seal frame-exact ordinary compositing
+Every manual template seals frame-exact compositing
 into the plan so fractional-rate exports and replay share one caption clock.
 
 For Redline, `prominence.py` measures word RMS, a 40 ms/10 ms pitch contour,
@@ -350,13 +356,20 @@ Approved artifacts retain typography, motion, layout, intervals, safety records
 and applicable compositing evidence. Bundled registered fonts are fingerprinted
 and validated. Source identity and artifact checksum are checked.
 
+A template that edits the footage itself on its cuts (Luxe: whips, flashes)
+seals the edit as plain tuples under the compositor's `footage_edit` setting;
+`compose` turns it into timed FFmpeg filters (`_5_render/footage_edit.py`):
+flashes on the source picture before captions, the whip blur at the end of
+the final graph, on both a fresh render and a replay.
+
 At pipeline entry, canonical saved plans are detected before ASR, alignment,
 vision or inference. `creative_plan_replay.py:render_from_creative_plan` validates
 the artifact, restores states and calls the same compositor. It does not select
 a new template or restyle captions. Missing fonts, changed source content,
 tampering and unsupported execution primitives fail clearly.
 
-**Exception: behind-the-person templates.** `billboard`, `skyline`, `horizon` and `eclipse` seal
+**Exception: behind-the-person templates.** `billboard`, `skyline`, `horizon`, `blaze`,
+`eclipse` and `luxe` seal
 `dense_person_matte` and `person_matte_backend` into the compositor settings
 instead of the matte itself, so replay constructs `DensePersonMatte` and re-runs
 YOLO (and SAM 2 with BiRefNet for `sam2`) on the source, unless the restyle
@@ -413,9 +426,10 @@ priority over spacing limits; no closed job-title dictionary is needed.
 Selected words receive an explicit visible accent treatment; filler-only
 phrases stay plain. These guards do not rewrite words or their timing.
 
-Sara, Pastor and Redline additionally label voices before segmentation and resolve
+Sara, Pastor, Redline and Spotlight additionally label voices before segmentation and resolve
 accent colors after emphasis styling, before placement and plan sealing (Redline
-from characters only; Sara and Pastor also from the shot). These
+from characters only; the others also from the shot). Caret takes shot colors
+without voices or characters. These
 local passes are enabled by the template. Only authored accent colors change.
 The sealed word styles and safety diagnostics preserve the decisions for
 replay; missing optional model support exposes a warning and the recorded

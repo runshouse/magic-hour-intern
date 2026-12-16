@@ -30,7 +30,7 @@ export (plus an optional SRT). It runs speech recognition and alignment
 locally, finds faces, people and on-screen text, picks emphasis and placement,
 and seals every decision into a **CreativePlan** that replays without any model.
 
-- **Fourteen final templates and one draft**, each with its own typography,
+- **Fourteen final templates and two drafts**, each with its own typography,
   colour, placement and motion. No language model designs captions.
 - **User customization**: looks, fonts, text, highlight and border colours,
   and TikTok, Reels or Shorts safe areas. Each template allows only the
@@ -55,8 +55,9 @@ API, with each template's default settings.
 | ![Billboard](docs/images/template_billboard.jpg)<br>**Billboard** `billboard`: one word per lime card behind the speaker; looks `one-word`, `classic` | ![Skyline](docs/images/template_skyline.jpg)<br>**Skyline** `skyline`: the last word in huge lime capitals behind the speaker |
 | ![Horizon](docs/images/template_horizon.jpg)<br>**Horizon** `horizon`: big Gloock words hanging from the picture's top edge | ![Swatch](docs/images/template_swatch.jpg)<br>**Swatch** `swatch`: big ransom-note letters cut from magazine pages |
 | ![Caret](docs/images/template_caret.jpg)<br>**Caret** `caret`: Bricolage Grotesque typing on letter by letter beside the face | ![Spotlight](docs/images/template_spotlight.jpg)<br>**Spotlight** `spotlight`: karaoke capitals with a pill behind the spoken word |
-| ![Eclipse](docs/images/template_eclipse.jpg)<br>**Eclipse** `eclipse` (draft): punch lines in huge capitals behind the head | ![Normal](docs/images/template_normal-subtitle.jpg)<br>**Normal** `normal-subtitle`: conventional safe-area subtitles |
-| **Hush** `hush`: quiet glowing groups beside the face with handwritten key words | **Blaze** `blaze`: a big red word behind the head, the rest of the sentence stacked over the chest |
+| ![Hush](docs/images/template_hush.jpg)<br>**Hush** `hush`: quiet glowing groups beside the face with handwritten key words | ![Blaze](docs/images/template_blaze.jpg)<br>**Blaze** `blaze`: a big red word behind the head, the rest of the sentence stacked over the chest |
+| ![Eclipse](docs/images/template_eclipse.jpg)<br>**Eclipse** `eclipse` (draft): punch lines in huge capitals behind the head | ![Luxe](docs/images/template_luxe.jpg)<br>**Luxe** `luxe` (draft): one white italic word at a time, picked phrases in big gold and magenta type; whip blurs and flashes on the video's cuts |
+| ![Normal](docs/images/template_normal-subtitle.jpg)<br>**Normal** `normal-subtitle`: conventional safe-area subtitles | |
 
 | Template | Looks | User controls | Person cut-out |
 |---|---|---|---|
@@ -66,6 +67,7 @@ API, with each template's default settings.
 | Billboard | `one-word` (default), `classic` | font, text, card colour | yes |
 | Skyline, Horizon, Blaze | — | font, highlight font, text, highlight | yes |
 | Eclipse (draft) | — | font, highlight font, highlight | yes |
+| Luxe (draft) | — | font, highlight font, text, highlight | yes |
 | Swatch | — | — | — |
 
 Behaviour, sources and limits of each template are in
@@ -81,7 +83,8 @@ Portrait: `assets/inputs/solo_podcast_short.mp4`. Landscape: seconds 14–26 of
 Frames (portrait s, landscape s): Redline 3.82, 8.26 · Sara 8.48, 6.72 ·
 Ezra 5.6, 5.66 · Glow Script 8.88, 3.29 · Pastor 3.82, 8.26 · Overdrive 3.99, 3.39 ·
 Billboard 5.6, 5.66 · Skyline 6.45, 1.86 · Horizon 5.6, 5.66 · Swatch 5.31, 9.85 ·
-Caret 4.11, 10.02 · Spotlight 2.73, 1.92 · Eclipse 5.6, 6.72 · Normal 5.6, 6.72.
+Caret 4.11, 10.02 · Spotlight 2.73, 1.92 · Eclipse 5.6, 6.72 · Normal 5.6, 6.72 ·
+Hush 3.6, 3.39 · Blaze 2.4, 2.6 · Luxe 2.4, 5.0.
 </details>
 
 ## Quick Start
@@ -98,7 +101,7 @@ the libraries GPU speech needs, so Windows needs nothing else.
 
 ```bash
 sudo apt-get install -y git libgl1 libglib2.0-0     # Linux (Debian/Ubuntu) only
-git clone https://github.com/rahulsiiitm/magic-hour-intern.git
+git clone https://github.com/runshouse/magic-hour-intern.git
 cd magic-hour-intern
 python -m venv .venv
 source .venv/bin/activate            # Windows: .venv\Scripts\activate
@@ -213,7 +216,8 @@ The full contract, progress callbacks and cancellation are in
 | Speech | `language`, `words_file` / `--language`, `--timed-words` | ISO code or `auto`; or `timed-words.v1` words to skip recognition |
 
 What "highlight" means depends on the template: Spotlight's pill, Billboard's
-card, Pastor's headline, Redline's stressed word. The per-template table is in
+card, Pastor's headline, Redline's stressed word, Luxe's big words. The
+per-template table is in
 [user overrides](docs/TEMPLATES.md#user-overrides). A control a template does
 not allow is refused with `INVALID_OVERRIDE`, naming the controls it allows.
 
@@ -232,6 +236,9 @@ refusals. Size it with `python -m scripts.benchmark.worker_speed --video clip.mp
 |---|---|---|
 | Caption templates (Redline, Sara, Ezra, Glow Script, Pastor, Overdrive, Swatch, Caret, Spotlight) | 26–46 s | 9–24 s |
 | Behind-the-speaker (Billboard, Skyline, Horizon) | 129–166 s | 18–21 s |
+
+Hush, Blaze and Luxe were not in this run; Blaze and Luxe also need the person
+cut-out.
 
 A 10-minute Sara render took 1,994 s (3.3× the video length), 7.2 GB peak RAM
 and 2.4 GB of GPU memory.
@@ -292,28 +299,31 @@ Ownership, execution order and replay are in [architecture](docs/ARCHITECTURE.md
 
 ```bash
 python -m pytest -q                                                       # no GPU or model downloads
+python -m scripts.diagnostics.template_smoke --render                     # offline renders, every template
 python -m scripts.diagnostics.verify_worker_renders --video clip.mp4     # GPU acceptance
 ```
 
-Evidence for the handover state (15 November 2026; Windows, Python 3.12, RTX
-3050 Laptop GPU):
+Latest results:
 
-| Check | Result |
+| Check (13 December 2026, Windows, Python 3.12, RTX 3050 Laptop GPU, 4 GB) | Result |
 |---|---|
-| Test suite | 2,051 passed |
-| Worker acceptance, portrait and landscape clips | 37 / 37 each |
-| Settings matrix: every template and look in both orientations, every control alone and combined, all 18 fonts, every refusal, platforms, SRT, supplied words | 214 cases pass |
-| Stability: every template re-rendered from scratch and replayed from its sealed plan | frame-identical |
+| Worker acceptance, portrait and landscape clips: every template and look, plain and with every override it takes, Normal, eight invalid requests | 41 / 41 each |
+| Offline smoke renders, every template | all pass |
+| Automated tests | 2,358 pass |
+| CreativePlan replay, five templates including four with a person matte | same frames as the first render |
+| Square video, platform preset, Normal and plain captions, SRT, supplied words, test site | render |
+| Font library | 217 files valid |
 
-Hush and Blaze were added after these runs. Latest checks (6 December 2026):
+Earlier runs (Windows, Python 3.12, RTX 3050 Laptop GPU), each covering the
+templates that existed on its date. Hush and Blaze came after the November runs,
+Luxe after all of them.
 
-| Check | Result |
-|---|---|
-| Test suite | 2,265 passed |
-| Offline template smoke renders (`python -m scripts.diagnostics.template_smoke --render`) | 32 / 32 |
-| Frame timing, every final template on a 23.98 frames-a-second portrait clip | under 1% of frames repeated or skipped; picture on time |
-
-The GPU runs above have not been repeated as one set since.
+| Check | Date | Result |
+|---|---|---|
+| Frame timing, every final template on a 23.98 frames-a-second portrait clip | 6 December 2026 | under 1% of frames repeated or skipped; picture on time |
+| Settings matrix: every template and look in both orientations, every control alone and combined, all 18 fonts, every refusal, platforms, SRT, supplied words | 15 November 2026 | 214 cases pass |
+| Worker acceptance, portrait and landscape clips | 15 November 2026 | 37 / 37 each |
+| Stability: every template re-rendered from scratch and replayed from its sealed plan | 15 November 2026 | frame-identical |
 
 A passing test or a valid MP4 does not replace visual review; see
 [benchmarking](docs/BENCHMARKING.md).

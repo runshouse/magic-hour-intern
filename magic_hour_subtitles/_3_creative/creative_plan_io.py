@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -429,12 +430,20 @@ def _execution_types() -> dict[str, type]:
     return {cls.__name__: cls for cls in classes}
 
 
+@lru_cache(maxsize=None)
+def _registered_font_key(path: str) -> str | None:
+    """The registry key of a font file. Remembered: finding one resolves every
+    registered path, and a plan looks its fonts up once per caption."""
+    from magic_hour_subtitles._3_creative.typography.typography import FONT_REGISTRY
+    resolved = Path(path).resolve()
+    return next((key for key, font in FONT_REGISTRY.items() if font.path.resolve() == resolved), None)
+
+
 def _execution_encode(value: Any, assets: dict[str, Any] | None = None) -> Any:
     """Lossless execution encoding, with portable, content-verified font assets."""
     from dataclasses import fields, is_dataclass
     from enum import Enum
     from magic_hour_subtitles._0_media.identity import media_sha256
-    from magic_hour_subtitles._3_creative.typography.typography import FONT_REGISTRY
     if assets is None:
         assets = {}
     if isinstance(value, Enum):
@@ -448,10 +457,9 @@ def _execution_encode(value: Any, assets: dict[str, Any] | None = None) -> Any:
             if field.name == "motion_factors":
                 item = None  # Runtime acoustic evidence is not an execution decision.
             if field.name.endswith("font_path") and item:
-                path = str(Path(item).resolve())
+                path = str(item)  # each spelling resolved once: a long plan names its fonts per word
                 if path not in assets:
-                    key = next((key for key, font in FONT_REGISTRY.items()
-                                if str(font.path.resolve()) == path), None)
+                    key = _registered_font_key(path)
                     if key is None:
                         raise MissingCreativePlanAssetError(f"Execution font is not registered: {item}")
                     assets[path] = {"$font": key, "sha256": media_sha256(Path(item))}

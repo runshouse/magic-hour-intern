@@ -241,7 +241,7 @@ class BillboardRegistryTests(unittest.TestCase):
             self.assertIn(template_id, MANUAL_TEMPLATE_IDS)
             self.assertIs(TEMPLATE_CATALOG[template_id].background_card, card)
         self.assertEqual({t for t, spec in TEMPLATE_CATALOG.items() if spec.background_card},
-                         {"billboard", "skyline", "horizon", "eclipse", "overdrive", "blaze"})
+                         {"billboard", "skyline", "horizon", "eclipse", "overdrive", "blaze", "luxe"})
         self.assertIn("billboard", FINAL_TEMPLATE_IDS)
 
     def test_classic_is_a_billboard_look_with_the_original_cards(self):
@@ -602,6 +602,36 @@ class HeadAnchoredPlacementTests(unittest.TestCase):
         lead = [w for s in states for w in s.rendered_words if w.resolved_font_path.endswith("Kalam-Bold.ttf")]
         self.assertTrue(lead and min(w.y for w in lead) < min(tops))
 
+    def test_skyline_goes_up_only_as_far_as_the_speaker_needs(self):
+        # Rahul 2026-12-14: pinned to the top whoever the speaker was looked odd.
+        own = round(PORTRAIT.height * WORDS.layout.portrait_anchor_ratio)
+        highest = round(PORTRAIT.height * WORDS.adaptive.crowded_top_ratio)
+
+        def placed(person):
+            _, _, records = self.plan([frame(t / 10, person) for t in range(23)], WORDS)
+            return [r["card"] for r in records]
+        small = np.zeros((160, 90), dtype=np.uint8)
+        small[40:, 43:47] = 255  # far away, crossing one or two letters
+        self.assertTrue(all(card[1] == own for card in placed(small)))
+        head = cards.shot_head_tops([frame(0., person_from(.25))])[0][1] * PORTRAIT.height
+        resting = placed(person_from(.25))
+        self.assertTrue(all(card[1] >= highest for card in resting))
+        on_the_head = {card[3] for card in resting if card[1] > highest}
+        self.assertLessEqual(len(on_the_head), 1)  # one line for the whole shot
+        self.assertTrue(all(abs(bottom - head) < .04 * PORTRAIT.height for bottom in on_the_head))
+
+    def test_a_skyline_word_said_just_before_a_cut_sits_with_the_next_shots_words(self):
+        # 2026-12-15: "MANUALLY" came in 0.13 s before a cut from a speaker to
+        # a screen recording, and stood above the recording's other words.
+        speaker, empty = person_from(.125), np.zeros((160, 90), dtype=np.uint8)
+        frames = [replace(frame(t / 10, speaker if t < 6 else empty), scene_cut=t in (0, 6)) for t in range(31)]
+        words = ["I", "started", "searching", "manually", "reading", "comments"]
+        _, _, records = cards.plan_keyword_cards([line(words, 0., 3., x=360, gap=100)], [plan(words, step=.5)],
+                                                 PORTRAIT, frames, self.style, WORDS)
+        own = round(PORTRAIT.height * WORDS.layout.portrait_anchor_ratio)
+        self.assertEqual((records[0]["start"], records[0]["end"]), (0., 2.))  # mostly after the cut at 0.6 s
+        self.assertEqual({r["card"][1] for r in records}, {own})
+
 
 class TemplatePlacedGeometryTests(unittest.TestCase):
     def test_execution_gate_checks_but_never_refits_template_placed_blocks(self):
@@ -868,21 +898,51 @@ class HorizonTests(unittest.TestCase):
         self.assertGreater(y, chin)  # below the chin, never on the face
         self.assertLess(y, chin + HORIZON.lead_in.font_px(PORTRAIT) * 2)
 
-    def test_with_a_face_the_big_words_fit_above_the_head(self):
-        # Rahul 2026-12-01: up like Billboard and Skyline, at most a quarter of
-        # their ink behind the head.
+    def test_with_a_face_the_big_words_rest_on_the_head_or_stay_where_they_hang(self):
+        # Rahul 2026-12-14: the words go up only as far as the speaker needs,
+        # at most a quarter of their ink behind the head.
         from magic_hour_subtitles.core.models import FaceDirectionEvidence
         face = FaceDirectionEvidence((.4, .1, .6, .3), "front", .95)
-        person = np.zeros((160, 90), dtype=np.uint8)
-        person[48:, 30:60] = 255  # head top at 30% of the height
-        full = [replace(a, person_map=person, foreground_map=person, map_width=90, map_height=160,
-                        lit_box=(0., 0., 1., 1.), face_directions=(face,))
-                for a in self.analyses]
-        head = cards.shot_head_tops(full)[0][1] * PORTRAIT.height
-        _, _, records = cards.plan_keyword_cards(self.states, self.plans, PORTRAIT, full, self.style, HORIZON)
-        top, bottom = records[0]["card"][1], records[0]["card"][3]
-        self.assertLessEqual(bottom - head, .25 * (bottom - top) + 2)
-        self.assertLess(top, .06 * PORTRAIT.height)
+        hanging = None
+        # Covers sit well inside the 20% and 35% limits: text measures slightly
+        # differently on Linux and Windows.
+        for head_top, columns in ((.5, (30, 60)), (.18, (20, 70)), (.14, (28, 62))):
+            person = np.zeros((160, 90), dtype=np.uint8)
+            person[int(head_top * 160):, slice(*columns)] = 255
+            full = [replace(a, person_map=person, foreground_map=person, map_width=90, map_height=160,
+                            lit_box=(0., 0., 1., 1.), face_directions=(face,))
+                    for a in self.analyses]
+            head = cards.shot_head_tops(full)[0][1] * PORTRAIT.height
+            _, _, records = cards.plan_keyword_cards(self.states, self.plans, PORTRAIT, full, self.style, HORIZON)
+            top, bottom = records[0]["card"][1], records[0]["card"][3]
+            if head_top == .5:  # nothing in the way: where Horizon hangs them, 8% down
+                hanging = records[0]["card"]
+                self.assertGreater(top, .07 * PORTRAIT.height)
+                continue
+            self.assertNotEqual(records[0]["card"], hanging)
+            self.assertLessEqual(bottom - head, .25 * (bottom - top) + 3)
+            self.assertGreaterEqual(top, .03 * PORTRAIT.height - 2)
+
+    def test_big_words_under_a_very_high_head_are_never_tiny(self):
+        # A custom font on a close-up (2026-12-15): "reason," came out as
+        # 31 px type in the corner, squeezed above a head 5% down.
+        from magic_hour_subtitles.core.models import FaceDirectionEvidence
+        face = FaceDirectionEvidence((.4, .1, .6, .3), "front", .95)
+        for head_top in (.04, .06, .08, .1):
+            for columns in ((20, 40), (28, 48), (30, 60), (40, 50)):
+                person = np.zeros((160, 90), dtype=np.uint8)
+                person[int(head_top * 160):, slice(*columns)] = 255
+                full = [replace(a, person_map=person, foreground_map=person, map_width=90, map_height=160,
+                                lit_box=(0., 0., 1., 1.), face_directions=(face,)) for a in self.analyses]
+                _, _, records = cards.plan_keyword_cards(self.states, self.plans, PORTRAIT, full, self.style, HORIZON)
+                for record in records:  # big enough, or all on the small line
+                    self.assertTrue(not record["text"] or record["font_px"] >= 120, (head_top, columns, record))
+
+    def test_words_over_a_cut_go_by_the_shot_they_are_mostly_seen_in(self):
+        shots = [(0., .1), (2., None), (4., .4)]
+        at = lambda start, end: cards._mostly_shown_in(SimpleNamespace(start=start, end=end), shots)
+        self.assertEqual([at(.5, 1.5), at(1.95, 2.6), at(1., 2.1), at(1.9, 4.1), at(3.9, 9.)], [0, 1, 0, 1, 2])
+        self.assertEqual(cards._mostly_shown_in(SimpleNamespace(start=1., end=2.), []), 0)
 
 
 BILLBOARD = cards.BILLBOARD
@@ -1214,6 +1274,19 @@ class BlazeMotionTests(unittest.TestCase):
         (_, _, behind), = cards._poster_cards(page, self.video, [(0., .12)], [(0., .3)], cards.BLAZE)
         self.assertTrue(behind)  # without a person map: behind, as the reference
 
+    def test_a_poster_over_a_cut_goes_by_the_shot_it_is_mostly_seen_in(self):
+        g = cards.CardGeometry(font_px=100, words=(("x", 360),), baseline=300, card=(80, 220, 640, 320))
+        page = [(cards.CardChoice(0, "HE", .4, 1.4, (.4,), (("and", .4),)), g, True)]
+
+        def behind(cut, before, after):
+            (_, _, result), = cards._poster_cards(page, self.video, [(0., .35), (cut, .35)],
+                                                  [(0., before), (cut, after)], cards.BLAZE)
+            return result
+        self.assertTrue(behind(.6, None, .52))   # just before the cut to a face: never over the face
+        self.assertFalse(behind(.6, .52, None))  # just before the cut to hands or a product
+        self.assertTrue(behind(1.2, .52, None))  # mostly on the face it starts on
+        self.assertFalse(behind(2., None, .52))  # the cut comes after the poster
+
     def test_a_head_word_with_room_above_the_head_stays_behind(self):
         person = np.zeros((128, 72))
         person[int(.35 * 128):, 30:43] = 1.  # a head 130 px wide, as the reference's
@@ -1236,6 +1309,28 @@ class BlazeMotionTests(unittest.TestCase):
                                                  [(0., person)])
         self.assertGreater(cards._hidden_share(person, head.card, self.video), .35)
         self.assertFalse(behind)
+
+    def test_a_wide_picture_slides_a_hidden_head_word_beside_the_head(self):
+        """"WORKED" on a landscape close-up was drawn across the speaker's forehead."""
+        wide = SimpleNamespace(width=1280, height=720)
+        person = np.zeros((72, 128))
+        person[int(.05 * 72):, 45:72] = 1.  # head near the top of the frame, left of centre
+        g = cards.CardGeometry(font_px=100, words=(("x", 640),), baseline=200, card=(400, 120, 880, 200))
+
+        def head_word(lead, who=person):
+            page = [(cards.CardChoice(0, "KIDS", 0., 1., (.4,), lead), g, True)]
+            return cards._poster_cards(page, wide, [(0., .05)], [(0., .55)], cards.BLAZE, [(0., who)])[0]
+
+        _, head, behind = head_word((("So", 0.), ("to", .1)))
+        self.assertTrue(behind)
+        self.assertLessEqual(cards._hidden_share(person, head.card, wide), .1)
+        self.assertGreater(head.card[0], 640)  # the side nearer its usual place
+        self.assertLess(head.card[2], 1280)
+        self.assertTrue(all(slot > 640 for _, slot, _ in head.lead_slots))  # its small words go with it
+        everywhere = np.ones((72, 128))  # no room on either side: in front, centred, as before
+        _, head, behind = head_word((), everywhere)
+        self.assertFalse(behind)
+        self.assertAlmostEqual((head.card[0] + head.card[2]) / 2, 640, delta=2)
 
     def test_the_person_map_is_the_share_of_samples_while_the_head_word_shows(self):
         samples = cards.person_samples([

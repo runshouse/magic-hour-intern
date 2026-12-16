@@ -93,7 +93,8 @@ class FontProfileTests(unittest.TestCase):
 
         documentation = (FONTS_DIR / 'SOURCES.md').read_text(encoding='utf-8')
         for key, font in FONT_REGISTRY.items():
-            if key == 'library_helvetica_now_display_extra_bold':
+            if key in ('library_helvetica_now_display_extra_bold',
+                       'library_helvetica_now_display_helveticanowdisplay_blackita'):
                 self.assertEqual(font.license, 'Monotype proprietary')
                 self.assertEqual(font.family, 'Helvetica Now Display')
                 self.assertFalse(font.is_alias)

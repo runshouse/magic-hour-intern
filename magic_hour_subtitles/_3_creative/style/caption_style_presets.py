@@ -40,6 +40,7 @@ class CaptionStylePresetName(str, Enum):
     ECLIPSE = "eclipse"
     OVERDRIVE = "overdrive"
     BLAZE = "blaze"
+    LUXE = "luxe"
     SWATCH = "swatch"
     CARET = "caret"
     SPOTLIGHT = "spotlight"
@@ -441,6 +442,24 @@ CAPTION_STYLE_PRESETS[CaptionStylePresetName.BLAZE] = replace(
     CAPTION_STYLE_PRESETS[CaptionStylePresetName.BILLBOARD], name=CaptionStylePresetName.BLAZE,
     primary_font="library_league_spartan_static_leaguespartan_extrabold",
     hero_font="library_league_spartan_static_leaguespartan_extrabold", uppercase=True)
+
+# Luxe: the talk words, one at a time in white Inter Medium Italic; the
+# lock-ups (style.keyword_card_treatments.LUXE) bring their own fonts and fills.
+# Plain white type with no shadow, glow, haze or edge stroke (Rahul 2026-12-11:
+# the reference has none; around its white words the footage is 13 luma darker
+# than further out, ours had 53 from the default black glow and the adaptive
+# shadow and stroke; a haze of None keeps the default glow, alpha 0 ends it), so the
+# preset declares its readability authored. Medium, tracked +0.025 em (Rahul
+# 2026-12-12: Regular read light): per x-height squared the reference's
+# "looking" has 3.25 of ink, Inter Medium Italic 3.18, Regular 2.72; it is
+# 6.47 x-heights wide, Medium untracked 6.16.
+CAPTION_STYLE_PRESETS[CaptionStylePresetName.LUXE] = replace(
+    CAPTION_STYLE_PRESETS[CaptionStylePresetName.BILLBOARD], name=CaptionStylePresetName.LUXE,
+    primary_font="library_inter_static_inter_28pt_mediumitalic",
+    hero_font="library_inter_static_inter_28pt_mediumitalic",
+    primary_tracking_em=.025, highlight_tracking_em=.025,
+    shadow_alpha=0, shadow_offset_ratio=0., shadow_blur_ratio=0., glow_enabled=False,
+    haze_rgb=(0, 0, 0), haze_alpha=0, no_edge_stroke=True, authored_readability=True)
 
 # Swatch revision 2 (founder 2026-11-11: "letters serial killers put together
 # from magazine collages"; Rahul picked mockup A, "magazine"): every letter cut

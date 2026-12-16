@@ -28,14 +28,16 @@ from magic_hour_subtitles.core.models import (
 )
 
 
-def apply_word_transform(layer: np.ndarray, transform) -> np.ndarray:
+def apply_word_transform(layer: np.ndarray, transform, glow_only: bool = False) -> np.ndarray:
     """``layer`` (one word on a transparent full-frame RGBA array) moved,
-    scaled and rotated about its ink centre with sub-pixel precision, then
+    scaled, slanted and rotated about its ink centre with sub-pixel precision, then
     blurred, with its glow behind it (``WordTransform``). Resampling and
     blurs run on premultiplied colour, so edges keep the word's colour
-    instead of darkening."""
+    instead of darkening. A ``glow_under`` glow is left out here and drawn
+    by a ``glow_only`` call (the glow without its word), which the caller
+    puts under its layer's words."""
     import cv2
-    from math import ceil, cos, radians, sin
+    from math import ceil, cos, radians, sin, tan
     alpha = layer[..., 3]
     ys, xs = np.flatnonzero(alpha.any(axis=1)), np.flatnonzero(alpha.any(axis=0))
     if not len(xs):
@@ -45,7 +47,8 @@ def apply_word_transform(layer: np.ndarray, transform) -> np.ndarray:
     centre = ((x0 + x1) / 2, (y0 + y1) / 2)
     half = max(x1 - x0, y1 - y0) / 2
     # Room for the scaled, rotated ink and the blurs around it.
-    margin = ceil(half * max(transform.scale, 1.) * 1.5 - half + 3 * transform.blur
+    margin = ceil(half * max(transform.scale, 1.) * (1.5 + abs(tan(radians(transform.skew)))) - half
+                  + 3 * transform.blur
                   + transform.motion_blur / 2 + 3 * transform.glow_sigma + 4)
     left, top = int(x0) - margin, int(y0) - margin
     right, bottom = int(x1) + margin, int(y1) + margin
@@ -57,6 +60,11 @@ def apply_word_transform(layer: np.ndarray, transform) -> np.ndarray:
     # Whole-pixel offset moves the crop; the fraction goes into the resampling.
     whole_x, whole_y = int(np.floor(transform.dx)), int(np.floor(transform.dy))
     matrix = cv2.getRotationMatrix2D((centre[0] - left, centre[1] - top), -transform.rotation, transform.scale)
+    if transform.skew:
+        # Slant first (x moves right above the centre), then scale and rotate.
+        k = tan(radians(transform.skew))
+        shear = np.array([[1., -k, k * (centre[1] - top)], [0., 1., 0.], [0., 0., 1.]])
+        matrix = (np.vstack([matrix, [0., 0., 1.]]) @ shear)[:2]
     matrix[0, 2] += transform.dx - whole_x
     matrix[1, 2] += transform.dy - whole_y
     out = cv2.warpAffine(premultiplied, matrix, (crop.shape[1], crop.shape[0]), flags=cv2.INTER_LINEAR,
@@ -70,10 +78,12 @@ def apply_word_transform(layer: np.ndarray, transform) -> np.ndarray:
         for t in np.linspace(-c, c, 4 * length):
             kernel[int(round(c + t * sin(angle))), int(round(c + t * cos(angle)))] = 1.
         out = cv2.filter2D(out, -1, kernel / kernel.sum(), borderType=cv2.BORDER_CONSTANT)
-    if transform.glow_color is not None:
+    if transform.glow_color is not None and (glow_only or not transform.glow_under):
         # The word over its own blurred ink in the glow colour.
         ink = out[..., 3] / 255.
         glow = cv2.GaussianBlur(ink, (0, 0), transform.glow_sigma) * transform.glow_alpha
+        if glow_only:
+            ink, out = np.zeros_like(ink), np.zeros_like(out)
         under = (glow * (1 - ink))[..., None]
         colour = np.array(_hex_to_rgba(transform.glow_color)[:3], np.float32)
         out[..., :3] += under * colour
@@ -88,6 +98,20 @@ def apply_word_transform(layer: np.ndarray, transform) -> np.ndarray:
     if tx1 > tx0 and ty1 > ty0:
         result[ty0:ty1, tx0:tx1] = np.round(out[ty0 - dy0:ty1 - dy0, tx0 - dx0:tx1 - dx0]).astype(layer.dtype)
     return result
+
+
+def _fill_gradient(layer: np.ndarray, stops) -> None:
+    """Colour ``layer``'s ink (one word, RGBA) left to right across its ink
+    width by ``stops`` ((share, "#RRGGBB") in rising share), in place."""
+    ink = layer[..., 3] > 0
+    xs = np.flatnonzero(ink.any(axis=0))
+    if not len(xs):
+        return
+    share = (np.arange(layer.shape[1], dtype=np.float32) - xs[0]) / max(1, xs[-1] - xs[0])
+    knots = [s for s, _ in stops]
+    columns = np.stack([np.interp(share, knots, [_hex_to_rgba(c)[k] for _, c in stops]) for k in range(3)], axis=1)
+    rows, cols = np.nonzero(ink)
+    layer[rows, cols, :3] = np.round(columns[cols]).astype(layer.dtype)
 
 
 def _hex_to_rgba(hex_color: str, alpha: int = 255) -> tuple[int, int, int, int]:
@@ -250,19 +274,27 @@ class SubtitleRenderer:
                                     if i in members and i not in card]))
                 flat = [w for i, w in enumerate(state.rendered_words) if i in members and i in card]
                 if flat and layered_cards:
+                    drawn = []
                     for word in flat:
                         one = np.array(self.render(replace(state, visual_style=flat_style, background_color=None,
                                                            decoration_lines=(), rendered_words=[word])))
-                        if word.resolved_color is not None:
+                        if word.fill_gradient is not None:
+                            _fill_gradient(one, word.fill_gradient)
+                        elif word.resolved_color is not None:
                             # Drawing onto transparency darkens a partly covered
                             # pixel's colour; a flat word is one colour throughout.
                             one[one[..., 3] > 0, :3] = _hex_to_rgba(word.resolved_color)[:3]
                         if word.transform is not None:
+                            if word.transform.glow_under:  # below every word, so first
+                                image.alpha_composite(Image.fromarray(
+                                    apply_word_transform(one, word.transform, glow_only=True), "RGBA"))
                             one = apply_word_transform(one, word.transform)
+                        drawn.append(one)
+                    for one in drawn:
                         image.alpha_composite(Image.fromarray(one, "RGBA"))
                 elif flat:
-                    if any(word.transform is not None for word in flat):
-                        raise ValueError("Word transforms are executed only for layered card words")
+                    if any(word.transform is not None or word.fill_gradient is not None for word in flat):
+                        raise ValueError("Word transforms and fill gradients are executed only for layered card words")
                     image.alpha_composite(self.render(replace(state, visual_style=flat_style,
                         background_color=None, decoration_lines=(), rendered_words=flat)))
                 return image

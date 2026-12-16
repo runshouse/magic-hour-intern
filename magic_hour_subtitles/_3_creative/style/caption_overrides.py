@@ -25,6 +25,11 @@ How they apply, by family:
   text, ``highlight_color`` its card.
 - Skyline and Horizon: the big words are the highlight, the small lead-in
   words the ordinary text.
+- Luxe: ``font`` and ``text_color`` are the small words (the talk words
+  and the lock-ups' small words), ``highlight_font`` and ``highlight_color``
+  the lock-ups' big words; a chosen highlight colour replaces the gold and
+  magenta gradients with that flat colour (a lock-up stacked under another
+  keeps white).
 - Eclipse: fonts, and the punch-line words' colour; its caption line keeps
   its spoken-word reveal (grey until spoken), so it takes no text colour.
 - Overdrive: fonts only; its words are blended by difference with the
@@ -32,7 +37,7 @@ How they apply, by family:
 - Spotlight: a caption-line template whose highlight is its pill:
   ``highlight_color`` recolours the pill, ``text_color`` the words off it
   (the karaoke pass, after it, gives the spoken word the pill's text colour), and ``font`` every word.
-- Swatch: none; its looks (``CaptionTemplateSpec.variants``) are its choices.
+- Swatch: none; its letters are cut from magazines in their own faces and colours.
 """
 
 from __future__ import annotations
@@ -84,6 +89,8 @@ def _family(spec: CaptionTemplateSpec) -> str:
         return "caption"
     if spec.text_blend_mode == "difference":
         return "blended"
+    if card.lockup is not None:
+        return "lockup"
     if card.lead_in is not None:
         return "lead_in"
     if card.headlines is not None:
@@ -96,6 +103,7 @@ _SUPPORTED = {
     "caption_colour_highlights": frozenset(ALL_CONTROLS) - {"highlight_font"},
     "card": frozenset({"font", "text_color", "highlight_color"}),
     "lead_in": frozenset({"font", "highlight_font", "text_color", "highlight_color"}),
+    "lockup": frozenset({"font", "highlight_font", "text_color", "highlight_color"}),
     "headlines": frozenset({"font", "highlight_font", "highlight_color"}),
     "blended": frozenset({"font", "highlight_font"}),
     "cutout": frozenset(),
@@ -166,7 +174,24 @@ def apply_overrides(spec: CaptionTemplateSpec, overrides: CaptionOverrides | Non
                        color=overrides.text_color or card.lead_in.color)
         return replace(spec, background_card=replace(
             card, lead_in=lead, font_key=highlight or card.font_key,
-            text_color=overrides.highlight_color or card.text_color))
+            text_color=overrides.highlight_color or card.text_color,
+            # A chosen colour stays as chosen: no re-tinting by the footage (Blaze's red).
+            footage_tint=None if overrides.highlight_color else card.footage_tint))
+    if family == "lockup":
+        lead = replace(card.lead_in, font_key=font or card.lead_in.font_key,
+                       color=overrides.text_color or card.lead_in.color)
+        lock = card.lockup
+        footage_tint, footage_lift = card.footage_tint, card.footage_lift
+        if overrides.highlight_color:
+            flat = ((0., overrides.highlight_color), (1., overrides.highlight_color))
+            lock = replace(lock, fills=(flat,))
+            footage_tint, footage_lift = None, ()  # the chosen colour stays as chosen, never re-tinted
+        if highlight:
+            lock = replace(lock, slant_font_key=None)  # the chosen font, slanted, not the template's italic
+        return replace(spec, preset=replace(preset, primary_font=font or preset.primary_font,
+                                            hero_font=font or preset.hero_font),
+                       background_card=replace(card, lead_in=lead, lockup=lock, footage_tint=footage_tint, footage_lift=footage_lift,
+                                               font_key=highlight or card.font_key))
     # Headline and blended families: the caption line is the preset's, the
     # punch-line or giant words the card's.
     return replace(spec, preset=replace(preset, primary_font=font or preset.primary_font,
@@ -191,8 +216,17 @@ def recolor_states(states: list[SubtitleState], style: StyleConfig, spec: Captio
     its ordinary text colour, drew it in the template's highlight face (when
     that differs from the ordinary face), or drew it larger than ordinary text.
     Words on keyword cards keep their card colours (``apply_overrides``)."""
-    if (overrides is None or _family(spec) != "caption"
-            or (overrides.text_color is None and overrides.highlight_color is None)):
+    if overrides is None or (overrides.text_color is None and overrides.highlight_color is None):
+        return states
+    if _family(spec) == "lockup":
+        # Luxe's talk words are its only caption-line words: the text colour.
+        if overrides.text_color is None:
+            return states
+        from magic_hour_subtitles.core.models import FontRole
+        return [replace(state, rendered_words=[
+            word if word.font_role is FontRole.HIGHLIGHT else replace(word, resolved_color=overrides.text_color)
+            for word in state.rendered_words]) for state in states]
+    if _family(spec) != "caption":
         return states
     from magic_hour_subtitles._3_creative.typography.typography import FONT_REGISTRY
     from magic_hour_subtitles.core.models import FontRole

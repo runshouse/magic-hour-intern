@@ -26,9 +26,12 @@ any template can reuse a behavior by turning its setting on:
 | `face_side_placement` | The shared face-side planner (`PlacementPlanner.plan_fixed_face_side`, described below) places each whole block beside the speaker's face | Redline, Sara, Swatch, Caret, Spotlight |
 | `face_side_shot_hold` | With face-side placement, only a cut re-anchors. `"steady"`: a shot's blocks are chosen together and move only when clearly worth it. `"fixed"`: one position per shot, clear of all its faces ([shot hold](#shot-hold)) | `"steady"`: Caret; `"fixed"`: Spotlight, Glow Script, Hush |
 | `face_clear_recovery` | When a block fits neither pocket and its fallback would cover a face, take the clear spot nearest the speaker anywhere in the safe frame (`PlacementPlanner.face_clear_spot`) | Redline |
-| `portrait_person_rescue` | Portrait face-side search keeps the body clear and may use the full safe height | Sara, Glow Script, Swatch, Caret, Spotlight |
-| `reading_line_placement` | One centered reading line that moves only for verified conflicts (`plan_reading_line`) | Sara Classic, Spotlight Classic, Ezra, Glow Script, Pastor, Overdrive, Hush (fallback), behind-the-person templates (Billboard, Skyline, Horizon, Eclipse, Blaze) |
-| `reading_line_pinned` | The reading line never moves: no face or occupancy conflict shifts a block (`plan_reading_line(pinned=True)`) | Overdrive |
+| `portrait_person_rescue` | Portrait face-side search keeps the body clear and may use the full safe height | Sara, Glow Script, Swatch, Caret, Spotlight, Hush |
+| `face_side_gap_ratio` | Clear space kept around faces, as a share of the shorter side (default 2.5%) | Swatch (8%) |
+| `reading_line_placement` | One centered reading line that moves only for verified conflicts (`plan_reading_line`) | Sara Classic, Spotlight Classic, Ezra, Glow Script, Pastor, Overdrive, Hush (fallback), behind-the-person templates (Billboard, Skyline, Horizon, Eclipse, Blaze, Luxe) |
+| `reading_line_pinned` | The reading line never moves: no face or occupancy conflict shifts a block (`plan_reading_line(pinned=True)`) | Overdrive, Luxe |
+| `reading_line_face_overlap` | Share of a face box a block may cover before it must move | Pastor (1%) |
+| `reading_line_face_column` | The line is centred on the one verified face and may overlay it | Glow Script (portrait) |
 | `hold_position_per_shot` | The reading line holds one start per shot and keeps nearby starts identical ([held reading line](#held-reading-line)) | Pastor, Ezra |
 | `reading_line_bottom_inset` | Minimum bottom inset for the reading line, with each block's visible ink below its box kept above it | Pastor, Ezra |
 | `focus_placement` | A top-anchored, left-pinned reading line takes each shot's start beside the visual focus ([focus placement](#focus-placement)) | Ezra |
@@ -39,6 +42,13 @@ any template can reuse a behavior by turning its setting on:
 | `PlacementPlanner.comparable_faces_only` | Planner flag: a second face makes a shot speaker-ambiguous only at half the main face's height or more, so a held-up photo is not a speaker. Off by default | Hush (`style/hush_treatments.py`) |
 | `portrait_full_safe_width` | Portrait text may span the whole platform-safe width | Pastor |
 | `behind_subject_hero_only` | Behind-subject keeps only HERO blocks with confident person evidence | Redline |
+
+Templates with a `background_card` (Billboard, Skyline, Horizon, Blaze,
+Eclipse, Overdrive, Luxe) place their big type afterwards, from the card style
+in `style/keyword_card_treatments.py`; the reading line above only places the
+words left on the caption line. Luxe also re-places those talk words, sized and
+set below the chin by the shot's median face
+([Luxe](TEMPLATES.md#luxe-real-estate-promo-recreation-draft)).
 
 Redline and Sara use one face-side policy. They differ only in settings:
 Sara adds `portrait_person_rescue`, and each template's text grammar fits its
@@ -283,6 +293,6 @@ separate renderer. Layer 1 occupancy supplies independent evidence.
 
 One continuously visible block owns one base anchor/X/Y across its display
 segment. Word opacity/scale/reveal cannot move that base. Preserve position through
-cuts during speech; `layout/temporal.py` trims silent post-speech hold at cuts.
+cuts during speech; `_4_layout/temporal.py` trims silent post-speech hold at cuts.
 Approved placement and cut decisions are sealed into CreativePlan.
 

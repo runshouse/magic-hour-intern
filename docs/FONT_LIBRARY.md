@@ -1,6 +1,6 @@
 # Bundled font library
 
-The font registry contains 234 file-backed faces (216 catalogued files) and 15
+The font registry contains 235 file-backed faces (217 catalogued files) and 15
 compatibility aliases. `catalog.json` lists 37 families, one folder each. Twelve
 families that only the retired AI caption planner could choose were removed on
 2026-11-14 (Alex Brush, Audiowide, Bungee Inline, Chewy, Exo 2, Fredoka, Hachi
@@ -9,7 +9,7 @@ Additions after the initial library: IM Fell English Regular (OFL, Igino Marini,
 Google Fonts `google/fonts/ofl/imfellenglish`) for the Sara template; Lobster
 Regular (OFL, Pablo Impallari, from `google/fonts/ofl/lobster`), added for the retired Milo draft; Barlow
 Condensed Bold (OFL, The Barlow Project Authors, Google Fonts static v1.408 from
-`google/fonts/ofl/barlowcondensed`) for Pastor headlines; Gaegu Regular (OFL,
+`google/fonts/ofl/barlowcondensed`), one of Swatch's letter faces and a font users may pick; Gaegu Regular (OFL,
 The Gaegu Project Authors / JIKJI SOFT, from `google/fonts/ofl/gaegu`, 3.1 MB
 because it carries Hangul), the Skyline lead-in until Skyline revision 4
 (2026-11-30) moved to the bundled Kalam Bold (registry key `caveat_bold`) and
@@ -82,9 +82,10 @@ sheets and `validation.json`.
 
 ## Licenses and packaging
 
-Permanent Marker carries an Apache 2.0 license. Two faces are proprietary:
-Helvetica Now Display ExtraBold (Monotype; the owner confirmed bundling and
-server-side rendering under their Monotype agreement) and Druk Wide Medium
+Permanent Marker carries an Apache 2.0 license. Three faces are proprietary:
+Helvetica Now Display ExtraBold and Black Italic (Monotype; the owner
+confirmed bundling and server-side rendering under their Monotype agreement;
+the Black Italic added 2026-12-12 for Luxe's slanted big words) and Druk Wide Medium
 (Commercial Type; Overdrive; license **pending**). The remaining faces carry
 OFL 1.1, including Passion One Black (Fontstage, from `google/fonts/ofl/passionone`),
 which replaced the unlicensed Gill Sans Ultra Bold Condensed for Pastor

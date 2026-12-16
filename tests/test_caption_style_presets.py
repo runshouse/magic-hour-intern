@@ -70,6 +70,7 @@ class CaptionStylePresetTests(unittest.TestCase):
             "eclipse",
             "overdrive",
             "blaze",
+            "luxe",
             "swatch",
             "caret",
             "spotlight",
@@ -122,7 +123,7 @@ class CaptionStylePresetTests(unittest.TestCase):
                     self.assertEqual(style.editorial_scale, 1.00)
                     self.assertEqual(style.editorial_word_limit, 1)
                 elif name in (CaptionStylePresetName.BILLBOARD, CaptionStylePresetName.SKYLINE, CaptionStylePresetName.BLAZE,
-                              CaptionStylePresetName.HORIZON, CaptionStylePresetName.ECLIPSE,
+                              CaptionStylePresetName.LUXE, CaptionStylePresetName.HORIZON, CaptionStylePresetName.ECLIPSE,
                               CaptionStylePresetName.OVERDRIVE, CaptionStylePresetName.SWATCH,
                               CaptionStylePresetName.CARET, CaptionStylePresetName.SPOTLIGHT):
                     # One face; the card or tag layer carries the emphasis.
@@ -241,8 +242,8 @@ class CaptionStylePresetTests(unittest.TestCase):
                            for word in state.rendered_words)
                 ]
                 if name in (CaptionStylePresetName.NORMAL_SUBTITLE, CaptionStylePresetName.BILLBOARD,
-                            CaptionStylePresetName.SKYLINE, CaptionStylePresetName.BLAZE, CaptionStylePresetName.HORIZON,
-                            CaptionStylePresetName.ECLIPSE, CaptionStylePresetName.OVERDRIVE,
+                            CaptionStylePresetName.SKYLINE, CaptionStylePresetName.BLAZE, CaptionStylePresetName.LUXE,
+                            CaptionStylePresetName.HORIZON, CaptionStylePresetName.ECLIPSE, CaptionStylePresetName.OVERDRIVE,
                             CaptionStylePresetName.SWATCH, CaptionStylePresetName.CARET,
                             CaptionStylePresetName.SPOTLIGHT):
                     # No hero words: Lime Card repeats its keyword on a card layer instead.

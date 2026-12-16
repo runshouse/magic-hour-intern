@@ -149,3 +149,58 @@ def test_pipeline_config_rejects_overrides_a_template_cannot_honour():
     config = PipelineConfig(**base, caption_style_preset="sara",
                             caption_overrides=CaptionOverrides(font="outfit", border_color="#000000"))
     assert config.caption_overrides.requested() == ("font", "border_color")
+
+
+@pytest.mark.parametrize("template_id", ["blaze", "luxe"])
+def test_a_chosen_highlight_colour_is_not_retinted_by_the_footage(template_id):
+    """Both templates recolour their big words by the footage behind them;
+    Blaze's re-tinting turned a chosen blue back into red."""
+    spec = TEMPLATE_CATALOG[template_id]
+    assert spec.background_card.footage_tint is not None
+    card = apply_overrides(spec, CaptionOverrides(highlight_color="#00C2FF")).background_card
+    assert card.footage_tint is None
+    kept = apply_overrides(spec, CaptionOverrides(text_color="#FFE45C")).background_card
+    assert kept.footage_tint == spec.background_card.footage_tint
+
+
+@pytest.mark.parametrize("template_id, text, font", [
+    ("skyline", "\u00c5ngstr\u00f6m", None), ("horizon", "It's", "montserrat"), ("horizon", "Why", "permanent-marker")])
+def test_tall_letters_and_chosen_fonts_stay_inside_the_frame(template_id, text, font):
+    """An accented capital or a chosen face rose a few pixels above the frame,
+    and the final check then refused the whole render."""
+    from magic_hour_subtitles._3_creative.style import keyword_card_treatments as cards
+    from magic_hour_subtitles._4_layout.text_measurement import measure_rendered_state_bounds
+    from magic_hour_subtitles.core.models import VideoInfo
+    card = apply_overrides(TEMPLATE_CATALOG[template_id], CaptionOverrides(highlight_font=font)).background_card
+    video, style = VideoInfo(720, 1280, 30., 4.), StyleConfig(font_size=60)
+    choice = cards.CardChoice(0, text, 0., 2., onsets=(0.,))
+    geometry = cards.fit_card(text, video, card, None, None)
+    size = geometry.font_px
+    raised = replace(geometry, baseline=round(size * .5), card=(geometry.card[0], 0, geometry.card[2], size))
+    states, _ = cards._splice_cards([], [(choice, raised, False)], card, style, video, 30.)
+    boxes = [measure_rendered_state_bounds(style, state) for state in states if state.rendered_words]
+    assert boxes and all(box[1] >= 0 and box[3] <= video.height for box in boxes)
+    words = [RenderedWord("in", 360, 640, resolved_font_path=cards.card_font_path(card))]
+    assert cards._into_frame(words, style, video) == (0, 0)
+
+
+@pytest.mark.parametrize("width, height", [(64, 64), (160, 284), (220, 392)])
+def test_a_line_wider_than_a_very_small_video_shrinks_to_fit(width, height):
+    """Skyline's glow has a least width, so on a tiny video a line whose
+    letters fit was refused."""
+    from magic_hour_subtitles._3_creative.style import keyword_card_treatments as cards
+    from magic_hour_subtitles._4_layout.text_measurement import measure_rendered_state_bounds
+    from magic_hour_subtitles.core.models import VideoInfo
+    card = TEMPLATE_CATALOG["skyline"].background_card
+    style = StyleConfig(font_size=60, shadow_blur=1)
+    video = VideoInfo(width, height, 30., 4.)
+    word = RenderedWord("celebrating", width // 2, height // 2, resolved_font_path=cards.card_font_path(card))
+
+    def drawn(video):
+        scale = cards._frame_scale([word], style, video)
+        return scale, measure_rendered_state_bounds(
+            style, SubtitleState(rendered_words=[cards._scaled(word, scale)], start=0., end=1.))
+
+    scale, box = drawn(video)
+    assert scale < 1 and box[2] - box[0] <= width and box[3] - box[1] <= height
+    assert cards._frame_scale([word], style, VideoInfo(720, 1280, 30., 4.)) == 1.  # normal sizes: untouched

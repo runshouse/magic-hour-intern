@@ -1219,6 +1219,20 @@
       "sha256": "8671b4332bff26a2ca32c7388a2929320e0ade036e460bd76cd1a22abbd4d5b4"
     },
     {
+      "key": "library_helvetica_now_display_helveticanowdisplay_blackita",
+      "path": "Helvetica_Now_Display/HelveticaNowDisplay-BlackIta.ttf",
+      "family": "Helvetica Now Display",
+      "display_name": "Helvetica Now Display Black Italic",
+      "weight": 900,
+      "italic": true,
+      "axes": [],
+      "glyph_count": 513,
+      "license": "Monotype proprietary",
+      "license_file": "Helvetica_Now_Display/LICENSE.txt",
+      "source": "User-supplied licensed font; Monotype Imaging Inc.",
+      "sha256": "856d6a49af8d3ca823b1df571eaaaf3f5856abfb9f1bce2ae12d36c5a2c27182"
+    },
+    {
       "key": "library_helvetica_now_display_extra_bold",
       "path": "Helvetica_Now_Display/HelveticaNowDisplay-ExtraBold.ttf",
       "family": "Helvetica Now Display",

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from .caption_style_presets import (CaptionStylePresetName, CaptionStylePreset, CAPTION_STYLE_PRESETS)
-from .keyword_card_treatments import (BILLBOARD, BILLBOARD_CLASSIC, BLAZE, ECLIPSE, HORIZON, OVERDRIVE, SKYLINE,
+from .keyword_card_treatments import (BILLBOARD, BILLBOARD_CLASSIC, BLAZE, ECLIPSE, HORIZON, LUXE, OVERDRIVE, SKYLINE,
                                       BackgroundCardStyle)
 from .karaoke_pill import KaraokePill
 from .typing_reveal import TypingReveal
@@ -206,6 +206,9 @@ class CaptionTemplateSpec:
     # heavy authored shadow. False keeps the authored look (Redline's heavy
     # shadow already separates on white).
     bright_backdrop_shadow: bool = False
+    # A soft black halo instead, for white text whose look has no dark edge
+    # (readability.apply_bright_backdrop_halo); normal footage keeps it plain.
+    bright_backdrop_halo: bool = False
     # Accent words take each shot's dominant vivid hue
     # (palette.scene_accent); the preset accent remains the fallback.
     scene_accent: bool = False
@@ -255,7 +258,7 @@ SPOKEN_WEAK_BOUNDARY_WORDS = ("will", "would", "can", "could", "should", "must",
 # set; drafts stay selectable for experimentation and may change freely.
 FINAL_TEMPLATE_IDS = ("redline_kinetic", "sara", "ezra", "glow_script", "pastor", "overdrive",
                       "billboard", "skyline", "horizon", "swatch", "caret", "spotlight", "hush", "blaze")
-DRAFT_TEMPLATE_IDS = ("eclipse",)
+DRAFT_TEMPLATE_IDS = ("eclipse", "luxe")
 
 TEMPLATE_CATALOG = {
     "normal-subtitle": CaptionTemplateSpec(
@@ -571,6 +574,20 @@ TEMPLATE_CATALOG["overdrive"] = replace(
     motion=replace(TEMPLATE_CATALOG["billboard"].motion,
                    provenance=MotionProvenance(source="preset", reasons=("template:overdrive",))))
 
+# Real-estate promo recreation (Rahul's reference 2026-12-10), same owner as
+# Overdrive: every word is its own block; picked phrases become lock-ups
+# (small white words over one big gold, magenta or white word, sliding in
+# from the left) and the rest stay talk words, one at a time in white medium
+# italics, sized and placed by the face (LUXE).
+TEMPLATE_CATALOG["luxe"] = replace(
+    TEMPLATE_CATALOG["overdrive"], template_id="luxe",
+    preset=CAPTION_STYLE_PRESETS[CaptionStylePresetName.LUXE], label="Luxe", version=1, background_card=LUXE,
+    font_height_ratio=.05, landscape_font_height_ratio=.08, text_blend_mode="normal",
+    bright_backdrop_halo=True,
+    palette_id=None, reading_line_anchor=("center", .58),
+    motion=replace(TEMPLATE_CATALOG["overdrive"].motion,
+                   provenance=MotionProvenance(source="preset", reasons=("template:luxe",))))
+
 # Original design (founder reference smile_tags_reference.mp4), centred rows
 # beside the speaker's face. Measured on the 1136x720 reference: cap height
 # 8.75% of the height (Londrina caps are 0.718 em), tags 28 px (0.32 em) apart,
@@ -675,7 +692,8 @@ TEMPLATE_CATALOG["hush"] = CaptionTemplateSpec(
     "hush", CAPTION_STYLE_PRESETS[CaptionStylePresetName.HUSH], "Hush",
     # Revision 2 (2026-12-02): a shot that fits beside the face only without
     # its widest groups shrinks just those groups (hush_treatments.shrink_outliers).
-    version=2, listed=True, max_lines=1,
+    # Revision 3 (2026-12-16): a soft dark halo on bright footage (bright_backdrop_halo).
+    version=3, listed=True, max_lines=1,
     # The reference's words almost touch ("allthe", "inlife").
     composition=CaptionCompositionPolicy(word_spacing_multiplier=.7),
     default_placement=PlacementPolicyType.MIDDLE_CENTER_SAFE,
@@ -692,8 +710,9 @@ TEMPLATE_CATALOG["hush"] = CaptionTemplateSpec(
     reading_line_placement=True, reading_line_anchor=("center", .70),
     landscape_face_side=True, portrait_face_side=True, portrait_person_rescue=True,
     face_side_shot_hold="fixed", hold_gap_seconds=.6,
-    # No dark glow anywhere, bright frames included: the reference has none.
-    frame_exact_export=True,
+    # The reference has no dark glow; only bright footage, where white words
+    # would not read, gets the soft halo.
+    bright_backdrop_halo=True, frame_exact_export=True,
     # Words appear at their onsets with no entrance (the glow flash is
     # hush_treatments.apply_glow_flash); the next group replaces the line on a cut.
     motion=MotionStylePlan(caption_enter_enabled=False,

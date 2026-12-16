@@ -151,6 +151,7 @@ All imported faces below were supplied in the local library. Font metadata and l
 | `library_gaegu_gaegu_regular` | `Gaegu/Gaegu-Regular.ttf` | OFL-1.1 |
 | `library_gloock_gloock_regular` | `Gloock/Gloock-Regular.ttf` | OFL-1.1 |
 | `library_great_vibes_greatvibes_regular` | `Great_Vibes/GreatVibes-Regular.ttf` | OFL-1.1 |
+| `library_helvetica_now_display_helveticanowdisplay_blackita` | `Helvetica_Now_Display/HelveticaNowDisplay-BlackIta.ttf` | Monotype proprietary |
 | `library_helvetica_now_display_extra_bold` | `Helvetica_Now_Display/HelveticaNowDisplay-ExtraBold.ttf` | Monotype proprietary |
 | `library_im_fell_english_imfeenrm28p` | `IM_Fell_English/IMFeENrm28P.ttf` | OFL-1.1 |
 | `library_inter_inter_italic_variablefont_opsz_wght` | `Inter/Inter-Italic-VariableFont_opsz,wght.ttf` | OFL-1.1 |

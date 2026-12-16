@@ -35,6 +35,7 @@ SHOWCASE = {
     "billboard:classic": "solo_podcast_short",  # template:look
     "skyline": "extreme_sports_adrenaline_montage",
     "blaze": "solo_podcast_short",
+    "luxe": "dying_father_promise_story_clip",
     "horizon": "extreme_sports_adrenaline_montage",
     "eclipse": "spider_man_vs_smart_hulk",
     "swatch": "smriti_mandhana_emotions_interview_clip",

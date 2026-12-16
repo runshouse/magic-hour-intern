@@ -43,8 +43,9 @@ production facing classifier's latency and direction distribution. It uses no
 second pose implementation and makes no ground-truth accuracy claim.
 
 `python -m scripts.diagnostics.verify_worker_renders --video <video.mp4>` renders
-every template, look and user control through the JSON API and checks the
-refusals. Export validation is not subjective visual acceptance.
+every template (drafts included), look and user control through the JSON API and
+checks the refusals. `python -m scripts.benchmark.worker_speed --video <video.mp4>`
+times a first render and a restyle of each final template. Export validation is not subjective visual acceptance.
 `python -m scripts.diagnostics.verify_production_path --input <video.mp4>`
 records actual progress-stage intervals, without inventing separate timings for
 layers that share a stage, and checks the exported audio/video streams.

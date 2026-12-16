@@ -122,6 +122,7 @@ def compose(
     person_matte_backend: str = "yolo",
     causal_word_reveal: bool = False,
     exact_source_rate: bool = False,
+    footage_edit: dict | None = None,
 ) -> Path:
     """Render subtitle states and burn them onto the source video.
 
@@ -139,6 +140,10 @@ def compose(
         Visual styling configuration.
     progress_callback:
         Optional ``(phase, current, total)`` callback for progress updates.
+    footage_edit:
+        Optional sealed footage edit (``_3_creative.motion.footage_moves``):
+        its flashes light the source before captions, its whip blurs the
+        finished frames (``footage_edit``).
     """
     source_video = Path(source_video)
     output_path = Path(output_path)
@@ -280,6 +285,15 @@ def compose(
             run_ffmpeg("-y", "-f", "concat", "-safe", "0", "-i", str(glyph_concat),
                        "-fps_mode", "vfr", "-c:v", "png", "-pix_fmt", "rgba", str(glyph_video))
 
+        render_fps = composite_frame_rate(video_info, style, frame_exact_output=frame_exact_output,
+                                          exact_source_rate=exact_source_rate)
+        picture_filters, finish_filters = [], ""
+        if footage_edit:
+            from .footage_edit import flash_filters, whip_filters
+            clock = render_fps or min(30., max(1., video_info.fps))
+            picture_filters = flash_filters(footage_edit, clock)
+            finish_filters = whip_filters(footage_edit, video_info.width, clock)
+
         # Final overlay, optionally restoring foreground person pixels.
         _notify(progress_callback, "Compositing final video", 0, 1)
         _compose_final(
@@ -315,10 +329,11 @@ def compose(
                 max(0, style.opening_fade_duration_ms if style.opening_fade_duration_ms is not None else 600) / 1000.0
                 if style_behavior.progressive_reveal and style.enable_animation else 0.0
             ),
-            render_fps=composite_frame_rate(video_info, style, frame_exact_output=frame_exact_output,
-                                            exact_source_rate=exact_source_rate),
+            render_fps=render_fps,
             output_fps=export_frame_rate(video_info),
             frame_exact_output=frame_exact_output,
+            picture_filters=picture_filters,
+            finish_filters=finish_filters,
         )
         _notify(progress_callback, "Compositing final video", 1, 1)
         validate_exported_video(staged_output, video_info, require_audio=check_has_audio(source_video))
@@ -357,6 +372,8 @@ def _compose_final(
     frame_exact_output: bool = False,
     dense_person_matte: bool = False,
     person_matte_backend: str = "yolo",
+    picture_filters: list[str] | None = None,
+    finish_filters: str = "",
 ) -> None:
     if frame_exact_output and behind_subject and not headline_blocks:
         raise ValueError("Frame-exact output is not implemented for behind-subject compositing")
@@ -367,7 +384,10 @@ def _compose_final(
         and bool(frame_analyses)
         and (any(decision.enabled for decision in occlusion_decisions) or bool(headline_blocks))
     )
-    if use_foreground:
+    # Text coloured by the footage under it is written frame by frame too, even
+    # when nothing in the video stands behind the person.
+    recoloured = any(block.get("footage_tint") or block.get("footage_lift") for block in headline_blocks or ())
+    if use_foreground or recoloured:
         try:
             if headline_blocks:
                 _compose_headline_alpha(source_video, output_path, temp_dir, video_info,
@@ -379,7 +399,8 @@ def _compose_final(
                     headline_mask_max_dropout_frames=headline_mask_max_dropout_frames,
                     dense_person_matte=dense_person_matte,
                     person_matte_backend=person_matte_backend,
-                    frame_exact_output=frame_exact_output)
+                    frame_exact_output=frame_exact_output, picture_filters=picture_filters,
+                    finish_filters=finish_filters)
                 return
             if foreground_alpha_clipping:
                 if glyph_video is not None or not foreground_regions or not raster_states or not raster_paths:
@@ -388,8 +409,11 @@ def _compose_final(
                     frame_analyses, occlusion_decisions, foreground_regions,
                     raster_states, raster_paths, mask_dilate, mask_blur,
                     render_fps=render_fps, output_fps=output_fps,
-                    opening_fade_seconds=opening_fade_seconds)
+                    opening_fade_seconds=opening_fade_seconds, picture_filters=picture_filters,
+                    finish_filters=finish_filters)
                 return
+            if picture_filters or finish_filters:
+                raise ValueError("A footage edit needs headline or clipped compositing")
             _compose_behind_subject(
                 source_video,
                 overlay_video,
@@ -427,9 +451,12 @@ def _compose_final(
             glyph_video=glyph_video,
             duration_seconds=video_info.duration,
             frame_exact_output=frame_exact_output,
+            picture_filters=picture_filters,
+            finish_filters=finish_filters,
         )
     else:
-        _compose_normal(source_video, overlay_video, output_path, duration_seconds=video_info.duration)
+        _compose_normal(source_video, overlay_video, output_path, duration_seconds=video_info.duration,
+                        picture_filters=picture_filters, finish_filters=finish_filters)
 
 
 def _compose_normal(
@@ -443,6 +470,8 @@ def _compose_normal(
     glyph_video: Path | None = None,
     duration_seconds: float | None = None,
     frame_exact_output: bool = False,
+    picture_filters: list[str] | None = None,
+    finish_filters: str = "",
 ) -> None:
     # Fade the source picture only. Caption onsets and the audio clock remain
     # untouched, and text can reveal over the opening just as in the reference.
@@ -455,6 +484,8 @@ def _compose_normal(
         filters.append(f"fps={_rate_argument(render_fps)}")
     if opening_fade_seconds > 0:
         filters.append(f"fade=t=in:st=0:d={opening_fade_seconds:.3f}")
+    # A footage edit's flashes (``footage_edit``) light the footage, not the captions.
+    filters += picture_filters or []
     if filters:
         preparation = "[0:v:0]" + ",".join(filters) + "[prepared];"
         source = "[prepared]"
@@ -464,7 +495,9 @@ def _compose_normal(
         "-i", str(overlay_video),
         *(["-i", str(glyph_video)] if glyph_video is not None else []),
         "-filter_complex",
-        preparation + _text_composite_filter(source, "[1:v:0]", "[2:v:0]" if glyph_video is not None else None, "[vout]"),
+        preparation + _text_composite_filter(source, "[1:v:0]", "[2:v:0]" if glyph_video is not None else None,
+                                             "[vtext];[vtext]" + finish_filters + "[vout]" if finish_filters
+                                             else "[vout]"),
         "-map", "[vout]",
         "-map", "0:a?",
         # AAC priming/edit lists can advertise an end after the decoded audio.
@@ -606,7 +639,8 @@ def _compose_headline_alpha(source_video, output_path, temp_dir, video_info,
                             headline_paths=None, front_paths=None,
                             headline_mask_min_confidence=.75,
                             headline_mask_max_dropout_frames=2, dense_person_matte=False,
-                            person_matte_backend="yolo", frame_exact_output=False):
+                            person_matte_backend="yolo", frame_exact_output=False, picture_filters=None,
+                            finish_filters=""):
     """Clip cached final rasters at the frame clock, then execute normal overlay.
 
     Uses the same renderer-produced PNGs. Foreground support is added last.
@@ -616,7 +650,8 @@ def _compose_headline_alpha(source_video, output_path, temp_dir, video_info,
     # An exact render clock (a rational) is sampled as a float and handed to FFmpeg as n/d.
     clock = render_fps or min(30., max(1.,video_info.fps))
     fps = float(clock)
-    if dense_person_matte:
+    intervals = (_behind_intervals(headline_blocks) if headline_blocks else [(r[0],r[1]) for r in regions])
+    if dense_person_matte and intervals:
         # Segmented at full resolution on every output frame with text behind
         # the speaker (sealed plan setting); tracking re-seeds after a gap.
         # A restyle of the same video reuses the cached matte (person_matte_provider).
@@ -629,7 +664,6 @@ def _compose_headline_alpha(source_video, output_path, temp_dir, video_info,
         provider = TemporalMaskProvider(analyses, output_width=video_info.width,
             output_height=video_info.height, dilate=mask_dilate, blur=mask_blur,
             mask_kind="person", min_confidence=headline_mask_min_confidence if headline_blocks else 0.)
-    intervals = (_behind_intervals(headline_blocks) if headline_blocks else [(r[0],r[1]) for r in regions])
     _, count, masks = iter_dense_masks(provider, decisions, replace(video_info,fps=fps),
         max_fps=fps, active_intervals=intervals, require_continuity=bool(headline_blocks),
         max_dropout_frames=headline_mask_max_dropout_frames,
@@ -650,7 +684,8 @@ def _compose_headline_alpha(source_video, output_path, temp_dir, video_info,
         "-frames:v",str(count),"-c:v","png","-pix_fmt","rgba",str(overlay))
     _compose_normal(source_video,overlay,output_path,render_fps=clock,
         output_fps=output_fps,opening_fade_seconds=opening_fade_seconds,
-        duration_seconds=video_info.duration,frame_exact_output=frame_exact_output)
+        duration_seconds=video_info.duration,frame_exact_output=frame_exact_output,
+        picture_filters=picture_filters,finish_filters=finish_filters)
 
 
 def _write_clipped_frames(masks, fps, onsets, states, raster_paths, headline_blocks, headline_paths,
@@ -659,20 +694,25 @@ def _write_clipped_frames(masks, fps, onsets, states, raster_paths, headline_blo
 
     Blocks with ``footage_tint`` (text colour, luma knots) recolour their
     text-coloured pixels by the brightness of the footage under them, read
-    from ``source_video`` at the same frame clock."""
+    from ``source_video`` at the same frame clock; blocks with
+    ``footage_lift`` ((gradient stops, luma knots, target colour) entries)
+    move their pixels of each gradient's hues toward the target by it
+    (``_lift_by_footage``)."""
     keyed = [(block['start'], block['end'], *block['footage_tint'])
              for block in (headline_blocks or ()) if block.get('footage_tint')]
-    source = _SourceFrames(source_video) if keyed and source_video is not None else None
+    lifted = [(block['start'], block['end'], *lift)
+              for block in (headline_blocks or ()) for lift in block.get('footage_lift', ())]
+    source = _SourceFrames(source_video) if (keyed or lifted) and source_video is not None else None
     try:
         _write_frames(masks, fps, onsets, states, raster_paths, headline_blocks, headline_paths, front_paths,
-                      intervals, regions, full, blank, folder, keyed, source)
+                      intervals, regions, full, blank, folder, keyed, source, lifted)
     finally:
         if source is not None:
             source.close()
 
 
 def _write_frames(masks, fps, onsets, states, raster_paths, headline_blocks, headline_paths, front_paths,
-                  intervals, regions, full, blank, folder, keyed, source):
+                  intervals, regions, full, blank, folder, keyed, source, lifted=()):
     from bisect import bisect_right
     from PIL import Image
     previous_index, raster = None, blank
@@ -706,8 +746,13 @@ def _write_frames(masks, fps, onsets, states, raster_paths, headline_blocks, hea
             # been multiplied by the foreground mask and is composited last.
             current = Image.alpha_composite(headline,front)
         keys = [k for k in keyed if k[0] <= time < k[1]]
-        if keys and source is not None and current is not blank:
-            current = _tint_by_footage(current, source.at(time), keys)
+        lifts = [k for k in lifted if k[0] <= time < k[1]]
+        if (keys or lifts) and source is not None and current is not blank:
+            frame_bgr = source.at(time)
+            if keys:
+                current = _tint_by_footage(current, frame_bgr, keys)
+            if lifts:
+                current = _lift_by_footage(current, frame_bgr, lifts)
         current.save(folder / f"caption_{frame:06d}.png", "PNG", compress_level=1)
 
 
@@ -736,28 +781,34 @@ class _SourceFrames:
 FOOTAGE_TINT_COLOR_TOLERANCE = 12
 
 
+def _footage_under_ink(image, frame_bgr):
+    """(RGBA pixels of ``image``, the view of them inside the ink's bounding
+    box, the footage luma 0-255 under that view); None without any ink. Only
+    inked pixels can be recoloured, so the colour passes work on the view."""
+    import cv2
+    import numpy as np
+    whole = np.array(image)
+    height, width = whole.shape[:2]
+    rows, cols = np.flatnonzero(whole[..., 3].any(axis=1)), np.flatnonzero(whole[..., 3].any(axis=0))
+    if not len(rows):
+        return None
+    if frame_bgr.shape[:2] != (height, width):
+        frame_bgr = cv2.resize(frame_bgr, (width, height), interpolation=cv2.INTER_AREA)
+    box = np.s_[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
+    luma = frame_bgr[box][..., ::-1].astype(np.float32) @ np.array([.2126, .7152, .0722], np.float32)
+    return whole, whole[box], luma
+
+
 def _tint_by_footage(image, frame_bgr, keys):
     """``image`` with each key's text-coloured pixels recoloured by the luma
     (0-255) of the footage under them, linear between the key's (luma, RGB)
     knots; a pixel's shade (the opacity or shading its raster colour carries)
     and alpha are kept."""
-    import cv2
     import numpy as np
     from PIL import Image
-    if frame_bgr is None:
+    if frame_bgr is None or (inked := _footage_under_ink(image, frame_bgr)) is None:
         return image
-    rgba = np.array(image)
-    height, width = rgba.shape[:2]
-    if frame_bgr.shape[:2] != (height, width):
-        frame_bgr = cv2.resize(frame_bgr, (width, height), interpolation=cv2.INTER_AREA)
-    # Only pixels with ink can be tinted: work on their bounding box.
-    rows, cols = np.flatnonzero(rgba[..., 3].any(axis=1)), np.flatnonzero(rgba[..., 3].any(axis=0))
-    if not len(rows):
-        return image
-    whole = rgba
-    rgba = whole[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
-    frame_bgr = frame_bgr[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
-    luma = frame_bgr[..., ::-1].astype(np.float32) @ np.array([.2126, .7152, .0722], np.float32)
+    whole, rgba, luma = inked
     rgb = rgba[..., :3].astype(np.float32)
     for _, _, text, knots in keys:
         text_rgb = np.array([int(text[i:i + 2], 16) for i in (1, 3, 5)], np.float32)
@@ -770,6 +821,39 @@ def _tint_by_footage(image, frame_bgr, keys):
         tinted = np.stack([np.interp(luma[keyed], at, [knot[1][c] for knot in knots]) for c in range(3)], axis=1)
         rgba[keyed, :3] = np.round(shade[keyed, None] * tinted).astype(np.uint8)
     return Image.fromarray(whole, "RGBA")
+
+
+def _lift_by_footage(image, frame_bgr, keys):
+    """``image`` with each key's gradient-coloured pixels (hue within
+    ``FOOTAGE_LIFT_HUE_DEGREES`` of its stops' hues, saturated) moved toward
+    the key's target colour by the share its (luma, share) knots give the
+    footage luma (0-255) under them; alpha kept (Luxe's magenta: lilac pink
+    over dark footage)."""
+    import colorsys
+    import cv2
+    import numpy as np
+    from PIL import Image
+    if frame_bgr is None or (inked := _footage_under_ink(image, frame_bgr)) is None:
+        return image
+    whole, rgba, luma = inked
+    hsv = cv2.cvtColor(np.ascontiguousarray(rgba[..., :3]), cv2.COLOR_RGB2HSV_FULL).astype(np.float32)
+    hue, sat = hsv[..., 0] * 360. / 255., hsv[..., 1] / 255.
+    rgb = rgba[..., :3].astype(np.float32)
+    for _, _, stops, knots, target in keys:
+        goal = np.array([int(target[i:i + 2], 16) for i in (1, 3, 5)], np.float32)
+        hues = [colorsys.rgb_to_hsv(*(int(c[i:i + 2], 16) / 255. for i in (1, 3, 5)))[0] * 360. for _, c in stops]
+        mid = sum(hues) / len(hues)
+        span = max(abs(h - mid) for h in hues) + FOOTAGE_LIFT_HUE_DEGREES
+        near = np.abs((hue - mid + 180.) % 360. - 180.) <= span
+        keyed = near & (sat > .35) & (rgba[..., 3] > 0)
+        share = np.interp(luma[keyed], [k[0] for k in knots], [k[1] for k in knots])[:, None]
+        rgb[keyed] += (goal - rgb[keyed]) * share
+    rgba[..., :3] = np.round(np.clip(rgb, 0, 255)).astype(np.uint8)
+    return Image.fromarray(whole, "RGBA")
+
+
+# A pixel within this hue (degrees) of a lifted gradient's hues is of it.
+FOOTAGE_LIFT_HUE_DEGREES = 12.
 
 
 def _behind_intervals(headline_blocks):

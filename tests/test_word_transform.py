@@ -1,5 +1,7 @@
 """WordTransform execution on a single word's layer (renderer.apply_word_transform)."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -88,6 +90,37 @@ def test_glow_spreads_the_glow_colour_behind_the_word_and_fades_with_distance():
     assert tuple(near[:3]) == (0, 0, 0) and 20 < near[3] < 120  # dark, partly opaque (about 11% here)
     assert far[3] < near[3] / 4  # fading out
     assert out[100, 260, 3] == 0  # gone well away from it
+
+
+def test_a_glow_under_the_layer_is_drawn_apart_from_its_word():
+    glow = dict(glow_color="#000000", glow_sigma=4., glow_alpha=.6)
+    under = WordTransform(**glow, glow_under=True)
+    word, below = apply_word_transform(word_layer(), under), apply_word_transform(word_layer(), under, glow_only=True)
+    assert np.array_equal(word, apply_word_transform(word_layer(), WordTransform()))  # the plain word
+    assert not below[..., :3].any() and 140 <= below[100, 160, 3] <= 153  # black at 60%, under the ink too
+    together = apply_word_transform(word_layer(), WordTransform(**glow))
+    assert abs(int(below[100, 223, 3]) - int(together[100, 223, 3])) <= 1  # outside the ink, the same glow
+
+
+def test_a_glow_under_the_layer_leaves_the_other_words_colours_alone():
+    from magic_hour_subtitles._3_creative.typography.typography import FONT_REGISTRY
+    from magic_hour_subtitles._5_render.renderer import SubtitleRenderer
+    from magic_hour_subtitles.core.models import (
+        CaptionStyleMode, RenderedWord, StyleConfig, SubtitleState, VideoInfo)
+    font = str(FONT_REGISTRY["library_anton_anton_regular"].path)
+    renderer = SubtitleRenderer(VideoInfo(640, 360, 30, 1.), StyleConfig(
+        caption_style_mode=CaptionStyleMode.DYNAMIC, font_path=font, font_size=60))
+    big = RenderedWord("ahead", 320, 220, scale=2., resolved_color="#FDC701", transform=WordTransform())
+    small = RenderedWord("day", 320, 150, resolved_color="#FFFFFF", transform=WordTransform())
+
+    def drawn(transform):
+        state = SubtitleState([big, replace(small, transform=transform)], 0., 1.)
+        return np.asarray(renderer.render_headline_layers(state, (), (0, 1), layered_cards=True)[1]).astype(int)
+    plain = drawn(WordTransform())
+    haloed = drawn(WordTransform(glow_color="#000000", glow_sigma=7., glow_alpha=.9, glow_under=True))
+    solid = plain[..., 3] == 255
+    assert solid.sum() > 1000 and np.array_equal(haloed[solid], plain[solid])  # letters, gold and white, unchanged
+    assert (haloed[..., 3] > plain[..., 3] + 60).sum() > 500  # and a halo beside them
 
 
 def test_a_glow_needs_a_size_and_strength():
