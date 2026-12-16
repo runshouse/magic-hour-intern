@@ -45,7 +45,11 @@ second pose implementation and makes no ground-truth accuracy claim.
 `python -m scripts.diagnostics.verify_worker_renders --video <video.mp4>` renders
 every template (drafts included), look and user control through the JSON API and
 checks the refusals. `python -m scripts.benchmark.worker_speed --video <video.mp4>`
-times a first render and a restyle of each final template. Export validation is not subjective visual acceptance.
+times a first render and a restyle of each final template and records peak GPU
+memory; compare workers on the same clip, and read `cpu_threads` beside the GPU,
+because drawing and H.264 encoding run on the CPU. Measured figures live in
+[INTEGRATION.md](INTEGRATION.md#worker-setup). Export validation is not
+subjective visual acceptance.
 `python -m scripts.diagnostics.verify_production_path --input <video.mp4>`
 records actual progress-stage intervals, without inventing separate timings for
 layers that share a stage, and checks the exported audio/video streams.
