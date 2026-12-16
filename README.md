@@ -238,7 +238,8 @@ refusals. Size it with `python -m scripts.benchmark.worker_speed --video clip.mp
 | Behind-the-speaker (Billboard, Skyline, Horizon) | 129–166 s | 18–21 s |
 
 Hush, Blaze and Luxe were not in this run; Blaze and Luxe also need the person
-cut-out.
+cut-out. Blaze, measured later on a 10-second clip, took 212–214 s, and 82–92 s
+for a restyle ([all speed figures](docs/INTEGRATION.md#worker-setup)).
 
 A 10-minute Sara render took 1,994 s (3.3× the video length), 7.2 GB peak RAM
 and 2.4 GB of GPU memory.

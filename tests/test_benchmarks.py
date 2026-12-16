@@ -367,6 +367,65 @@ def test_production_verifier_handles_video_info_and_serializes_measured_stages(t
 
 
 
+def _speed_run(tmp_path, monkeypatch, render):
+    from magic_hour_subtitles import api
+    from scripts.benchmark import worker_speed as speed
+    monkeypatch.setenv("MAGIC_HOUR_CACHE_DIR", "unset")  # Restored after the test; measure() sets both.
+    monkeypatch.setenv("MAGIC_HOUR_VISION_CACHE_DIR", "unset")
+    monkeypatch.setattr(speed.subprocess, "run", lambda *a, **kw: (_ for _ in ()).throw(FileNotFoundError()))
+    monkeypatch.setattr(api, "template_catalog", lambda: {"templates": [
+        dict(id="sara", available=True, controls=["text_color"]),
+        dict(id="blaze", available=False, unavailable=dict(message="Missing person-matte weights"))]})
+    monkeypatch.setattr(api, "render", render)
+    return speed, speed.measure(tmp_path / "clip.mp4", ["sara", "blaze"], tmp_path)
+
+
+def test_worker_speed_empties_caches_left_by_an_earlier_run_and_reports_each_render(tmp_path, monkeypatch):
+    import csv
+    import os
+    leftover = tmp_path / "caches" / "sara" / "speech_plans" / "old.json"
+    leftover.parent.mkdir(parents=True)
+    leftover.write_text("{}")
+    requests = []
+
+    def render(request):
+        cache = Path(os.environ["MAGIC_HOUR_CACHE_DIR"])
+        warm = cache.exists()
+        (cache / "speech_plans").mkdir(parents=True, exist_ok=True)
+        requests.append(request)
+        return dict(status="ok", video_seconds=10., elapsed_seconds=5. if warm else 25., words=12,
+                    reused=["speech", "analysis"] if warm else [],
+                    warnings=[] if warm else ["Speech ran on cpu instead of cuda."])
+    speed, rows = _speed_run(tmp_path, monkeypatch, render)
+    rows = list(rows)
+    assert [(r["cache_state"], r["reused"], r["seconds_per_video_second"]) for r in rows[:2]] == [
+        ("empty", "none", 2.5), ("warm", "speech+analysis", .5)]
+    assert [r["overrides"] for r in requests] == [None, {"text_color": speed.RESTYLE_COLOR}]
+    assert rows[0]["peak_vram_gb"] is None  # No nvidia-smi on this worker.
+    assert rows[2] == dict(template="blaze", skipped="Missing person-matte weights")
+    run = dict(gpu="Test GPU", gpu_memory_gb=16., cpu_threads=2, engine_commit="abc", video="clip.mp4",
+               width=720, height=1280, fps=24.)
+    rows = [{**run, **row} for row in rows]
+    speed.write_csv(rows, tmp_path / "speed.csv")
+    with open(tmp_path / "speed.csv", newline="", encoding="utf-8") as stream:
+        saved = list(csv.DictReader(stream))
+    assert [r["render_seconds"] for r in saved] == ["25.0", "5.0", ""]
+    assert all(r["gpu"] == "Test GPU" and r["cpu_threads"] == "2" for r in saved)
+    table = speed.table(rows)
+    assert "| sara | empty | 10.0 | 25.0 | 2.50 |" in table
+    assert "sara, empty caches: Speech ran on cpu instead of cuda." in table
+
+
+def test_worker_speed_hands_over_finished_renders_before_a_later_failure(tmp_path, monkeypatch):
+    import pytest
+    results = iter([dict(status="ok", video_seconds=10., elapsed_seconds=25., words=12, reused=[], warnings=[]),
+                    dict(status="failed", error=dict(code="RENDER_FAILED", message="out of memory"))])
+    _speed, rows = _speed_run(tmp_path, monkeypatch, lambda request: next(results))
+    assert next(rows)["render_seconds"] == 25.
+    with pytest.raises(RuntimeError, match="sara: RENDER_FAILED: out of memory"):
+        next(rows)
+
+
 def test_head_pose_benchmark_calls_production_classifier_with_frame_dimensions(tmp_path, monkeypatch):
     import numpy as np
     from scripts.benchmark import benchmark_head_pose as benchmark
