@@ -531,10 +531,17 @@ Measured on `solo_podcast_short` (10.4 s, 720x1280, 23.98 fps) at `839b667`,
 | | | | warm | 21-22 | 2.0-2.1 | 0.1 GB |
 | | | Blaze | empty | 212-214 | 20.4-20.6 | 3.8 GB |
 | | | | warm | 82-92 | 7.9-8.9 | 0.1 GB |
+| Colab Tesla T4 (16 GB) | 2 | Sara | empty | 68 | 6.5 | 1.9 GB |
+| | | | warm | 53-54 | 5.1-5.2 | 0.1 GB |
+| | | Blaze | empty | 363 | 35.0 | 6.6 GB |
+| | | | warm | 168 | 16.1 | 0.1 GB |
 
-Two runs each. The first job after a pause took 55-58 s for Sara instead of
-39 s; run one job before timing a machine. A warm-cache render does almost no
-GPU work: its time is drawing and encoding on the CPU.
+Two runs each, except the T4's Blaze (one). The first job after a pause is
+slower: Sara took 55-58 s instead of 39 s on the RTX 3050 and 93 s instead of
+68 s on the T4, so run one job before timing a machine. A warm-cache render does
+almost no GPU work: its time is drawing and encoding on the CPU, so Colab's T4
+machine, with 2 CPU threads, is slower there than the laptop. Choose a worker's
+CPU as carefully as its GPU.
 
 A provisioned worker renders identical frames with the network off: Sara
 (1,030 frames) and Billboard (250 frames) rendered with `HF_HUB_OFFLINE=1`,
