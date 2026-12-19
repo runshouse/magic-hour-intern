@@ -72,11 +72,6 @@ def load_manifest() -> dict[str, Any]:
     return payload
 
 
-def clip_paths(clip: dict[str, Any]) -> tuple[Path, Path]:
-    source = ROOT / "assets" / "inputs" / clip["source"]
-    return source, ROOT / "benchmarks" / "competitor_outputs"
-
-
 def discover_vendors(clip_id: str) -> dict[str, Path]:
     result: dict[str, Path] = {}
     if not COMPETITOR_ROOT.is_dir():

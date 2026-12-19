@@ -15,7 +15,6 @@ import av
 from PIL import Image, ImageDraw
 
 from magic_hour_subtitles._0_media.identity import media_sha256
-from magic_hour_subtitles._0_media.ffmpeg import run_ffmpeg
 from magic_hour_subtitles._1_understanding.analysis_bundle import build_analysis_bundle
 from magic_hour_subtitles._1_understanding.occupancy.detectors.source_text import SourceTextRegionDetector
 from magic_hour_subtitles._3_creative.creative_plan_io import load_creative_plan
@@ -144,47 +143,6 @@ def audit(plan_path, source, output):
                          outside_reservation=sum(bool(r['outside_reservation']) for r in rows),
                          face_intersections=sum(bool(r['face_intersections']) for r in rows),
                          shadow_regions=len(regions), shadow_seconds=shadow_seconds), indent=2))
-    return report
-
-
-def compare_exports(before, after, output, times):
-    """Compare encoded videos at their actual presentation timestamps."""
-    output.mkdir(parents=True, exist_ok=True)
-    def samples(path):
-        result, position = [], 0
-        with av.open(str(path)) as container:
-            for frame in container.decode(video=0):
-                t = float(frame.pts*frame.time_base)
-                if position >= len(times):
-                    break
-                if t+1e-6 < times[position]:
-                    continue
-                image = frame.to_image()
-                image.thumbnail((360,640) if image.height > image.width else (640,360))
-                result.append((t,image))
-                position += 1
-        return result
-    old, new = samples(before), samples(after)
-    if len(old) != len(times) or len(new) != len(times):
-        raise ValueError('Comparison timestamps extend beyond one export')
-    w,h = old[0][1].size
-    sheet = Image.new('RGB',(w*2,(h+24)*len(times)), 'black')
-    draw = ImageDraw.Draw(sheet)
-    for index, ((bt,bi),(at,ai)) in enumerate(zip(old,new)):
-        sheet.paste(bi,(0,index*(h+24)+24))
-        sheet.paste(ai,(w,index*(h+24)+24))
-        draw.text((8,index*(h+24)+4),f'BEFORE {bt:.4f}s | AFTER {at:.4f}s',fill='white')
-    sheet.save(output/'comparison.jpg')
-    before_timing, after_timing = frame_timing(before),frame_timing(after)
-    report = dict(before=str(before),after=str(after),requested_times=times,
-                  paired_pts=[(b[0],a[0]) for b,a in zip(old,new)],
-                  frames_before=before_timing['frames'],frames_after=after_timing['frames'],
-                  max_timestamp_delta=max(abs(b-a) for b,a in zip(before_timing['timestamps'],after_timing['timestamps'])))
-    (output/'comparison.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
-    run_ffmpeg('-y','-i',str(before),'-i',str(after),'-filter_complex',
-               '[0:v:0][1:v:0]hstack=inputs=2[v]','-map','[v]','-map','0:a?',
-               '-c:v','libx264','-crf','20','-pix_fmt','yuv420p','-c:a','aac',
-               '-movflags','+faststart',str(output/'comparison.mp4'))
     return report
 
 
