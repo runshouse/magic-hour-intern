@@ -81,6 +81,19 @@ def engine_commit() -> str:
         return "unknown"
 
 
+def usable_cpu_threads() -> int | None:
+    """CPU threads this process may run on: its affinity, not the machine's total."""
+    if hasattr(os, "process_cpu_count"):  # Python 3.13+.
+        return os.process_cpu_count()
+    if hasattr(os, "sched_getaffinity"):  # Linux.
+        return len(os.sched_getaffinity(0))
+    try:
+        import psutil  # Installed with ultralytics; needed for Windows on Python < 3.13.
+        return len(psutil.Process().cpu_affinity())
+    except (ImportError, AttributeError, OSError):
+        return os.cpu_count()
+
+
 def _render(video: Path, template: str, output: Path, overrides: dict) -> tuple[dict, float | None]:
     from magic_hour_subtitles import api
     with PeakVram() as peak:
@@ -163,7 +176,7 @@ def main() -> None:
     folder.mkdir(parents=True, exist_ok=True)
     worker, video = check(), get_video_info(args.video)
     gpu = worker["gpu"] or {"name": "CPU only", "memory_gb": ""}
-    run = {"gpu": gpu["name"], "gpu_memory_gb": gpu["memory_gb"], "cpu_threads": os.cpu_count(),
+    run = {"gpu": gpu["name"], "gpu_memory_gb": gpu["memory_gb"], "cpu_threads": usable_cpu_threads(),
            "engine_commit": engine_commit(), "video": args.video.name, "width": video.width, "height": video.height,
            "fps": video.fps}
     rows: list[dict] = []
