@@ -502,7 +502,7 @@ TEMPLATE_CATALOG["skyline"] = replace(
     # Revision 4 (founder 2026-11-28): bigger glowing white lead-ins and
     # Billboard's person-aware placement, above a high head in portrait.
     # Revision 5 (2026-12-05): exports on the exact source clock.
-    preset=CAPTION_STYLE_PRESETS[CaptionStylePresetName.SKYLINE], label="Skyline", version=5,
+    preset=CAPTION_STYLE_PRESETS[CaptionStylePresetName.SKYLINE], label="Skyline", version=6,
     background_card=SKYLINE,
     motion=replace(TEMPLATE_CATALOG["billboard"].motion,
                    provenance=MotionProvenance(source="preset", reasons=("template:skyline",))))
@@ -535,7 +535,7 @@ TEMPLATE_CATALOG["horizon"] = replace(
     # portrait with a face, the big words fit above the head and the small
     # line sits just below the chin; landscape and letterbox are unchanged.
     # Revision 3 (2026-12-05): exports on the exact source clock.
-    version=3, background_card=HORIZON,
+    version=4, background_card=HORIZON,
     motion=replace(TEMPLATE_CATALOG["skyline"].motion,
                    provenance=MotionProvenance(source="preset", reasons=("template:horizon",))))
 
