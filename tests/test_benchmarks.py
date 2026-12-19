@@ -426,6 +426,15 @@ def test_worker_speed_hands_over_finished_renders_before_a_later_failure(tmp_pat
         next(rows)
 
 
+def test_worker_speed_records_the_cpu_threads_the_process_may_use(monkeypatch):
+    import os
+    import scripts.benchmark.worker_speed as speed
+    monkeypatch.delattr(os, "process_cpu_count", raising=False)
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1}, raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 12)
+    assert speed.usable_cpu_threads() == 2
+
+
 def test_head_pose_benchmark_calls_production_classifier_with_frame_dimensions(tmp_path, monkeypatch):
     import numpy as np
     from scripts.benchmark import benchmark_head_pose as benchmark
