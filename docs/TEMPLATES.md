@@ -1298,11 +1298,12 @@ Owner module: `style/keyword_card_treatments.py`; preset `BILLBOARD`; `--caption
   YOLO segmentation at 640 px, edges snapped by a guided filter), remains for
   other callers. MatAnyone (non-commercial S-Lab licence) and RVM (GPL-3.0)
   were ruled out for product use.
-- Matte evidence (Smriti clip, `benchmarks/generated/2026-10-23/lime-sam2-matte`,
-  ignored): against `yolo`, `sam2` cuts edge flicker on static pixels by ~40%
-  and the alpha transition width by ~60% and removes YOLO's dark hair halo,
-  at ~1.2 s per 1886x1060 frame on an RTX 3050 Laptop (4 GB; ~2.3 GB peak)
-  against ~0.18 s (measured before foreground objects joined the matte).
+- Matte evidence (Smriti clip, measured 2026-10-23; the local evidence folder
+  is no longer kept): against `yolo`, `sam2` cuts edge flicker on static
+  pixels by ~40% and the alpha transition width by ~60% and removes YOLO's
+  dark hair halo, at ~1.2 s per 1886x1060 frame on an RTX 3050 Laptop
+  (4 GB; ~2.3 GB peak) against ~0.18 s (measured before foreground objects
+  joined the matte).
 
 Known differences: one word per card with no wipe, and side placement,
 go beyond VEED for readability. VEED's card font is not bundled (its italic "f" descends
