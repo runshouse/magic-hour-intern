@@ -28,14 +28,12 @@ from magic_hour_subtitles.core.models import (
 )
 
 
-def apply_word_transform(layer: np.ndarray, transform, glow_only: bool = False) -> np.ndarray:
+def apply_word_transform(layer: np.ndarray, transform) -> np.ndarray:
     """``layer`` (one word on a transparent full-frame RGBA array) moved,
     scaled, slanted and rotated about its ink centre with sub-pixel precision, then
     blurred, with its glow behind it (``WordTransform``). Resampling and
     blurs run on premultiplied colour, so edges keep the word's colour
-    instead of darkening. A ``glow_under`` glow is left out here and drawn
-    by a ``glow_only`` call (the glow without its word), which the caller
-    puts under its layer's words."""
+    instead of darkening."""
     import cv2
     from math import ceil, cos, radians, sin, tan
     alpha = layer[..., 3]
@@ -78,12 +76,10 @@ def apply_word_transform(layer: np.ndarray, transform, glow_only: bool = False) 
         for t in np.linspace(-c, c, 4 * length):
             kernel[int(round(c + t * sin(angle))), int(round(c + t * cos(angle)))] = 1.
         out = cv2.filter2D(out, -1, kernel / kernel.sum(), borderType=cv2.BORDER_CONSTANT)
-    if transform.glow_color is not None and (glow_only or not transform.glow_under):
+    if transform.glow_color is not None:
         # The word over its own blurred ink in the glow colour.
         ink = out[..., 3] / 255.
         glow = cv2.GaussianBlur(ink, (0, 0), transform.glow_sigma) * transform.glow_alpha
-        if glow_only:
-            ink, out = np.zeros_like(ink), np.zeros_like(out)
         under = (glow * (1 - ink))[..., None]
         colour = np.array(_hex_to_rgba(transform.glow_color)[:3], np.float32)
         out[..., :3] += under * colour
@@ -274,7 +270,6 @@ class SubtitleRenderer:
                                     if i in members and i not in card]))
                 flat = [w for i, w in enumerate(state.rendered_words) if i in members and i in card]
                 if flat and layered_cards:
-                    drawn = []
                     for word in flat:
                         one = np.array(self.render(replace(state, visual_style=flat_style, background_color=None,
                                                            decoration_lines=(), rendered_words=[word])))
@@ -285,12 +280,7 @@ class SubtitleRenderer:
                             # pixel's colour; a flat word is one colour throughout.
                             one[one[..., 3] > 0, :3] = _hex_to_rgba(word.resolved_color)[:3]
                         if word.transform is not None:
-                            if word.transform.glow_under:  # below every word, so first
-                                image.alpha_composite(Image.fromarray(
-                                    apply_word_transform(one, word.transform, glow_only=True), "RGBA"))
                             one = apply_word_transform(one, word.transform)
-                        drawn.append(one)
-                    for one in drawn:
                         image.alpha_composite(Image.fromarray(one, "RGBA"))
                 elif flat:
                     if any(word.transform is not None or word.fill_gradient is not None for word in flat):

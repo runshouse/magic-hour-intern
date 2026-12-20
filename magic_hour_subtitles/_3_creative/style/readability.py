@@ -5,14 +5,12 @@ stroke or permitted backing, and picks one fill per video for difference-blended
 words (silver, or translucent white where silver would not read).
 Speech timing and motion remain unchanged.
 """
-from bisect import bisect_left, bisect_right
 from dataclasses import replace
 from math import ceil, floor
 
 import numpy as np
 
-from magic_hour_subtitles.core.models import (
-    FontRole, FrameAnalysis, StyleConfig, SubtitleState, VideoInfo, WordTransform)
+from magic_hour_subtitles.core.models import FontRole, StyleConfig, SubtitleState, VideoInfo, FrameAnalysis
 from .visual_style_plan import ContrastPolicy
 
 # Tiny highlights do not justify a caption-wide treatment. Broad failures do.
@@ -46,29 +44,6 @@ def local_pixels(frame, box, video):
     x0,y0=max(0,floor(left*width/video.width)),max(0,floor(top*height/video.height))
     x1,y1=min(width,ceil(right*width/video.width)),min(height,ceil(bottom*height/video.height))
     return frame.gray_map[y0:y1,x0:x1].astype(float).ravel()
-
-
-def _evidence_frames(state, frames, times, cuts):
-    """The sampled frames that show a state's footage: those inside it, after
-    the one nearest its start when close enough and not across a cut.
-    ``frames`` (at ``times``) and ``cuts`` are in time order and searched, so
-    the work grows with the video's length, not with its square."""
-    after = bisect_right(times, state.start)
-    found = frames[after:bisect_left(times, state.end)]
-    beside = [i for i in (bisect_left(times, state.start) - 1, bisect_left(times, state.start)) if 0 <= i < len(times)]
-    if beside:
-        nearest = min(beside, key=lambda i: abs(times[i] - state.start))
-        low, high = sorted((times[nearest], state.start))
-        if high - low <= MAX_EVIDENCE_DISTANCE_SECONDS and bisect_right(cuts, low) == bisect_right(cuts, high):
-            found = [frames[nearest], *found]
-    return found
-
-
-def _gray_frames(analyses):
-    """(frames with a gray map, their times, the cut times), in time order."""
-    frames = sorted((f for f in analyses if isinstance(f.gray_map, np.ndarray) and f.gray_map.size),
-                    key=lambda f: f.timestamp)
-    return frames, [f.timestamp for f in frames], sorted(f.timestamp for f in analyses if f.scene_cut)
 
 
 def _measure_local_evidence(state, style, video, boxes, frame, policy):
@@ -304,117 +279,6 @@ def apply_bright_backdrop_shadow(
     return result, records
 
 
-# Hush and Luxe are plain white type with no dark edge (Rahul 2026-11-30 and
-# 2026-12-11), which left white on white at 1.1-1.5:1 over a cream drawing and a
-# bright window. There their words take one soft black halo (Rahul 2026-12-16:
-# only on bright footage): 2.4-3.6:1 right beside the letters, close to the
-# 2.6-3.9:1 of the backdrop above without its tight dark core.
-BACKDROP_HALO_ALPHA = 230
-BACKDROP_HALO_BLUR_EM = .12
-LIGHT_TEXT_LUMINANCE = .5  # darker words read on bright footage as they are
-# Phrases between two lit ones in a shot take the halo too when a quarter of
-# their ground is at least this bright: over a cyan shirt with a black
-# microphone "made" (154) and "watch" (158) took it and "me" (139.5) between
-# them did not, which blinked. Only between: reaching past the lit ones took
-# Hush's white glow off a whole sunlit shot for one bright phrase.
-BACKDROP_HALO_FILL_LUMA = 100
-
-
-def _phrases(states):
-    """A phrase number per state: states that share a word are one phrase,
-    such as a line or a lock-up that builds up word by word."""
-    phrases, phrase_of = [], {}
-    for index, state in enumerate(states):
-        words = [(word.text, word.visual_reveal_time) for word in state.rendered_words if word.text]
-        phrase = next((phrase_of[word] for word in words if word in phrase_of), index)
-        phrase_of.update(dict.fromkeys(words, phrase))
-        phrases.append(phrase)
-    return phrases
-
-
-def apply_bright_backdrop_halo(
-    states: list[SubtitleState], base: StyleConfig, video: VideoInfo,
-    analyses: list[FrameAnalysis], regions: list[list[tuple[int, int, int, int]]],
-    layered_spans: tuple[tuple[float, float], ...] = (),
-) -> tuple[list[SubtitleState], list[dict]]:
-    """Put a soft black halo behind the light words of phrases over bright backgrounds.
-
-    A phrase (``_phrases``) is judged as the caption blocks of
-    ``apply_bright_backdrop_shadow`` are, on its light words alone, and
-    switches as a whole, as do phrases between two such in a shot
-    (``BACKDROP_HALO_FILL_LUMA``). Its white glow, which would wash the halo out, goes.
-    Words on their own layers (states inside ``layered_spans``, the lock-ups in time order)
-    take the halo on their transform, below every word of the lock-up, so its
-    coloured words keep their colours; gradient-filled words take none.
-    """
-    frames, times, cuts = _gray_frames(analyses)
-    phrases = _phrases(states)
-    span_starts = [start for start, _ in layered_spans]
-
-    def is_light(state, word):
-        style = state.visual_style or base
-        color = word.resolved_color or (
-            style.highlight_color if word.font_role in (FontRole.HIGHLIGHT, FontRole.NUMERIC) else style.font_color)
-        return bool(word.text) and word.fill_gradient is None and color_luma(color) >= LIGHT_TEXT_LUMINANCE
-
-    brightest: dict[int, float] = {}
-    upper: dict[int, float] = {}  # the brightest upper quartile
-    size: dict[int, float] = {}
-    text: dict[int, str] = {}
-    judged = set()  # a held lock-up is many states with the same words in the same place
-    for state, boxes, phrase in zip(states, regions, phrases, strict=True):
-        light = [(word, box) for word, box in zip(state.rendered_words, boxes, strict=True)
-                 if is_light(state, word) and word.opacity > 0]
-        if not light:
-            continue
-        size[phrase] = max(size.get(phrase, 0.), *(
-            (state.visual_style or base).font_size * word.scale for word, _ in light))
-        text[phrase] = " ".join(word.text for word in state.rendered_words if word.text)
-        for frame in _evidence_frames(state, frames, times, cuts):
-            place = (phrase, frame.timestamp, tuple(box for _, box in light))
-            if place in judged:
-                continue
-            judged.add(place)
-            pixels = np.concatenate([local_pixels(frame, box, video) for _, box in light])
-            if pixels.size:
-                median, quartile = np.percentile(pixels, (50, 75))
-                brightest[phrase] = max(brightest.get(phrase, 0.), float(median))
-                upper[phrase] = max(upper.get(phrase, 0.), float(quartile))
-    lit = {phrase for phrase, luma in brightest.items() if luma >= BRIGHT_BACKDROP_LUMA}
-    between, shot = None, None  # the fairly bright phrases since the last lit one of this shot
-    for phrase in sorted(brightest):
-        here = bisect_right(cuts, states[phrase].start + 1e-6)
-        if brightest[phrase] >= BRIGHT_BACKDROP_LUMA:
-            if between and here == shot:
-                lit.update(between)
-            between, shot = [], here
-        elif upper[phrase] < BACKDROP_HALO_FILL_LUMA:
-            between = None
-        elif between is not None:
-            between.append(phrase)
-    result = []
-    for state, phrase in zip(states, phrases, strict=True):
-        if phrase in lit:
-            style = state.visual_style or base
-            span = bisect_right(span_starts, state.start + 1e-6) - 1
-            if span >= 0 and state.start < layered_spans[span][1] - 1e-6:
-                state = replace(state, rendered_words=[
-                    replace(word, transform=replace(
-                        word.transform or WordTransform(), glow_color="#000000", glow_under=True,
-                        glow_alpha=round(BACKDROP_HALO_ALPHA / 255, 3),
-                        glow_sigma=round(BACKDROP_HALO_BLUR_EM * style.font_size * word.scale, 2)))
-                    if is_light(state, word) else word for word in state.rendered_words])
-            else:
-                state = replace(state, visual_style=replace(
-                    style, white_glow_enabled=False, shadow_alpha=BACKDROP_HALO_ALPHA, shadow_offset=0,
-                    shadow_blur=round(BACKDROP_HALO_BLUR_EM * size[phrase], 2)))
-        result.append(state)
-    records = [dict(text=text[phrase], start=round(states[phrase].start, 3), median_luma=round(luma, 1),
-                    treatment="soft-halo" if phrase in lit else "authored")
-               for phrase, luma in sorted(brightest.items())]
-    return result, records
-
-
 # Difference-blended words (Overdrive): founder 2026-11-28, "make sure the
 # visuals we show in the text contrast with the video". A difference fill
 # reads where the ground is clearly darker or lighter than it, but turns grey
@@ -451,11 +315,16 @@ def resolve_difference_video_fill(
     not counted. The choice is stored on the words (``resolved_blend_mode``,
     ``resolved_color``, ``opacity``), so a sealed plan replays it.
     """
-    frames, times, cuts = _gray_frames(analyses)
+    frames = [f for f in analyses if isinstance(f.gray_map, np.ndarray) and f.gray_map.size]
+    cuts = sorted(f.timestamp for f in analyses if f.scene_cut)
     judged, failing = [], 0
     for state, boxes in zip(states, regions, strict=True):
         style = state.visual_style or base
-        candidates = _evidence_frames(state, frames, times, cuts)
+        nearest = min(frames, key=lambda f: abs(f.timestamp - state.start)) if frames else None
+        candidates = [f for f in frames if state.start < f.timestamp < state.end]
+        if nearest is not None and abs(nearest.timestamp - state.start) <= MAX_EVIDENCE_DISTANCE_SECONDS and not any(
+                min(nearest.timestamp, state.start) < cut <= max(nearest.timestamp, state.start) for cut in cuts):
+            candidates.insert(0, nearest)
         for word, box in zip(state.rendered_words, boxes, strict=True):
             if (not word.text or word.opacity <= 0
                     or (word.resolved_blend_mode or style.text_blend_mode) != "difference"):

@@ -25,8 +25,8 @@ language model designs captions. See
 | `spotlight` | Karaoke pill: up to three Montserrat ExtraBold capitals beside the speaker's face, the whole block shown with a pill behind the spoken word, in the speaker's or shot's colour (violet fallback) | Final (Rahul, 2026-11-14); revision 2 (2026-11-15) wraps rows inside the portrait inset and raises landscape text; revision 3 (2026-11-26) holds one position per shot and colours the pill; revision 4 (2026-11-29) makes the text 1.25x larger |
 | `eclipse` | Fan-edit recreation: small white condensed capitals low on the frame; only short phrases become huge white capitals across the speaker's forehead, words grey until spoken | Draft: founder review against the reference pending; revision 2 (2026-12-05) exports on the source frame rate (no repeated frames on 23.98 sources) |
 | `blaze` | Creator-academy promo recreation: a two-place poster per sentence: the first big red League Spartan Black word in capitals behind the speaker's head, the rest lower case stacked over the chest, white League Spartan ExtraBold small words overlapping them; red screens the inverted footage (pink over dark, red over bright); words spring in blurred and tilted, then float and sway together, posters cut out whole | Final: approved by the founder (2026-12-05) at revision 2, which removed the off-on-off blink and exports on the source frame rate |
-| `hush` | Podcast-edit recreation: groups of up to two quiet lowercase Figtree words in a wide white haze that flashes as each word appears, left-aligned beside the speaker and built word by word; Damion script accents on clause endings and key words | Final: recommended by the founder (2026-12-01); revision 2 (2026-12-02) lets a few wide groups shrink instead of moving a whole shot below the face; revision 3 (2026-12-16) puts a soft dark halo behind words on bright footage |
-| `luxe` | Real-estate promo recreation: every word its own block; picked phrases become lock-ups (small white Helvetica Now ExtraBold words over one big word, gold or magenta recoloured pixel by pixel by the footage behind, slanted ones in Black Italic, white when stacked under another), building word by word as spoken, each word sliding in from the left and smearing out to the right, behind the person for the opener and in far shots; the rest are talk words, one at a time in white Inter Medium Italic, sized and placed by the face; the footage gets whip blurs and flashes on its cuts | Draft: revision 1 (2026-12-10), Rahul's review pending |
+| `hush` | Podcast-edit recreation: groups of up to two quiet lowercase Figtree words in a wide white haze that flashes as each word appears, left-aligned beside the speaker and built word by word; Damion script accents on clause endings and key words | Final: recommended by the founder (2026-12-01); revision 2 (2026-12-02) lets a few wide groups shrink instead of moving a whole shot below the face; revision 4 (2026-12-20) removes revision 3's soft dark halo on bright footage, which dropped the white haze and flash (Rahul), so the look is revision 2's again |
+| `luxe` | Real-estate promo recreation: every word its own block; picked phrases become lock-ups (small white Helvetica Now ExtraBold words over one big word, gold or magenta recoloured pixel by pixel by the footage behind, slanted ones in Black Italic, white when stacked under another), building word by word as spoken, each word sliding in from the left and smearing out to the right, behind the person for the opener and in far shots; the rest are talk words, one at a time in white Inter Medium Italic, sized and placed by the face; the footage gets whip blurs and flashes on its cuts | Draft: revision 1 (2026-12-10); revision 2 (2026-12-20) removes the soft dark halo on bright footage added 2026-12-16, which changed its style (Rahul); Rahul's review pending |
 
 Status vocabulary: **stable** describes the established conventional mode;
 **conditional** requires the stated review or content constraints; **draft** is
@@ -68,7 +68,6 @@ took Sara's colors by setting `scene_accent=True, character_colors=True`.
 | Behind-subject | `behind_subject_hero_only` | `placement/occlusion_policy.py` | Redline |
 | Final fit keeps authored word sizes | `sealed_word_sizes` | `planning/creative_plan_compiler.py` | Ezra, Pastor |
 | Bright-background shadow | `bright_backdrop_shadow` | `style/readability.py` | Sara, Ezra, Glow Script, Pastor, Caret, Spotlight |
-| Bright-background soft halo | `bright_backdrop_halo` | `style/readability.py` | Hush, Luxe |
 | Readability device | preset `large_display`, `no_edge_stroke`, `authored_readability` | `style/visual_style_plan.py` | Redline/Pastor; Sara/Overdrive/Swatch/Luxe; Sara/Glow Script/Ezra/Overdrive/Swatch/Hush/Luxe |
 | Keyframe motion | `keyframe_motion`, `mirror_entrance_beside_face` | `motion/keyframe_motion.py` | Ezra, Pastor (mirrored: Ezra; `ezra_entrance` fades in place, so the mirror has no travel to flip) |
 | Cut-out letters | `StyleConfig.cutout_letters` (`CutoutLetters`: faces, papers, tilt, sizes) | `_5_render/renderer.py` | Swatch |
@@ -95,23 +94,6 @@ around each glyph and a full-strength drop shadow
 `readability.apply_bright_backdrop_shadow`), sealed in the `backdrop_shadow`
 safety record. Redline already separates from bright frames with its heavy
 shadow.
-
-**Bright-background soft halo.** Hush and Luxe are plain white type whose looks
-have no dark edge, so white words on a cream drawing or a bright window sat at
-1.1-1.5:1. There (the same 140 luma, judged on the light words alone) they take
-one soft black halo instead: no offset, blurred by 0.12 em, at 90%, which brings
-the footage right beside the letters to 2.4-3.6:1 without a visible outline
-(`CaptionTemplateSpec.bright_backdrop_halo`, `readability.apply_bright_backdrop_halo`,
-Rahul 2026-12-16). It is decided once per phrase (states that share a word, so a
-line or lock-up that builds up word by word never changes halfway) after every
-word has its final place, and recorded under the same `backdrop_shadow` key. In
-a shot, the phrases between two such take it too when a quarter of their ground
-is at least 100 luma, so it does not come and go word by word over one shirt.
-Hush's white glow and flash, which would wash the halo out, are off in those
-phrases. In Luxe's lock-ups the halo lies under all the words
-(`WordTransform.glow_under`), so the gold and magenta keep their colours;
-coloured words take none, nor does dark text a user picked. Everything else
-keeps its plain look.
 
 ## User overrides
 
@@ -1858,8 +1840,7 @@ tracked). Owner module: `style/hush_treatments.py`; preset `HUSH`.
   (about 58/31), then a three-frame cosine ease to rest where the
   reference drops in one frame (the drop read as abrupt; Rahul,
   2026-12-01). About 0.3 s in all; while words keep coming each starts its
-  own flash. No outline, shadow, backing or dark glow, except the soft halo
-  on bright footage (`bright_backdrop_halo`, [above](#reusable-template-settings)).
+  own flash. No outline, shadow, backing or dark glow anywhere.
 - Segmentation: clause punctuation, then at most 16 characters and 2 words per
   group, as the reference ("there are" / "worse things"); a longer block may
   split into two words and one, and parts as short as 0.25 s stay on their
@@ -1930,8 +1911,7 @@ Same owner module and system as Overdrive and Blaze: `LUXE` is another
 - Talk words (`TalkWords`): white Inter Medium Italic tracked +0.025 em
   (Regular read light; Medium matches the ink of the reference's "looking"),
   plain: no shadow, glow, haze or edge stroke, as the reference. The preset
-  declares `authored_readability`, so the adaptive readability adds none; only
-  over bright footage do the white words take a soft halo (`bright_backdrop_halo`).
+  declares `authored_readability`, so the adaptive readability adds none.
   Each is centred, a letter about 0.45 face heights wide (font 3-10% of the
   frame height), its baseline 0.65 face heights below the chin of the shot's
   median face (`shot_face_bands`); with no face, 5% of the height on a line at
