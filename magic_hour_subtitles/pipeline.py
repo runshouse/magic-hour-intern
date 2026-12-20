@@ -1038,8 +1038,6 @@ def _plan_and_approve_layout(run: _PipelineRun) -> None:
         _plan_occlusion(run)
         if run.template_selection is not None and run.template_selection.template.background_card:
             _apply_keyword_cards(run)
-        if run.template_selection is not None and run.template_selection.template.bright_backdrop_halo:
-            _apply_bright_backdrop_halo(run)
         if run.template_selection is not None and run.template_selection.template.typing_reveal:
             from magic_hour_subtitles._3_creative.style.typing_reveal import apply_typing_reveal
             run.states = apply_typing_reveal(run.states, run.resolved_style,
@@ -2062,21 +2060,6 @@ def _apply_keyword_cards(run: _PipelineRun) -> None:
     run.creative_diagnostics["keyword_cards"] = records
     if not card.opening_fade:
         run.resolved_style = replace(run.resolved_style, opening_fade_duration_ms=0)
-
-
-def _apply_bright_backdrop_halo(run: _PipelineRun) -> None:
-    """Soft halo behind white words over bright footage, once every word has its final place."""
-    if not run.analyses:
-        return
-    from magic_hour_subtitles._3_creative.style.readability import apply_bright_backdrop_halo
-    from magic_hour_subtitles._4_layout.text_measurement import measure_rendered_word_bounds
-    # Bounds leave a word's transform out: a lock-up's words are judged where they rest.
-    regions = [[measure_rendered_word_bounds(state.visual_style or run.resolved_style, word)
-                for word in state.rendered_words] for state in run.states]
-    layered = tuple((block["start"], block["end"]) for block in run.keyword_card_compositor.get("headline_blocks", ())
-                    if block.get("layered_words"))
-    run.states, run.creative_diagnostics["backdrop_shadow"] = apply_bright_backdrop_halo(
-        run.states, run.resolved_style, run.video_info, run.analyses, regions, layered)
 
 
 def _music_beats(run: _PipelineRun) -> tuple[float, ...]:
